@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SnapBeam</string>
+    <string name="share_label">推送到 SnapBeam</string>
+    <string name="sync_channel_name">SnapBeam 同步通道</string>
+    <string name="alerts_channel_name">SnapBeam 接收与操作提醒</string>
+</resources>

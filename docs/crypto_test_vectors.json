@@ -1,0 +1,86 @@
+{
+  "alice": {
+    "device_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "platform": "macos",
+    "name": "MacBook Pro",
+    "sign_priv_b64": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8=",
+    "sign_pub_b64": "d3bocLkzVPKgskwj8qNsxOgOIjIYwbl5Jv3QGDlqK5s=",
+    "kx_priv_b64": "MDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk8=",
+    "kx_pub_b64": "NOQtSvXvlKB6OoQgG4idTNGnQ8snsRtqEEOKj+uOWEc="
+  },
+  "auth": {
+    "body_b64": "eyJpdGVtX2lkIjoiaXRlbS0xIn0=",
+    "body_sha256_hex": "1dc5b2bdd6e2ffe661ed73e4691a837f8095d4a09630a6077bc3503026a69b29",
+    "canonical": "snapbeam-auth-v1\nPOST\n/v1/items\n1dc5b2bdd6e2ffe661ed73e4691a837f8095d4a09630a6077bc3503026a69b29\n1797414001234\nnonce-fixed-0001",
+    "method": "POST",
+    "nonce": "nonce-fixed-0001",
+    "path": "/v1/items",
+    "signature_b64": "p54K1pioIRtjvlJlsHNPS+I6njoxAk36rYcJex2xnNl0ZVCAIHq4gxprSEKfKmlzy9Vk251I5L0f1E0XHQ95CA==",
+    "timestamp_ms": 1797414001234
+  },
+  "bob": {
+    "device_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    "platform": "android",
+    "name": "Xiaomi 18 Pro",
+    "sign_priv_b64": "UFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm8=",
+    "sign_pub_b64": "P3cI1fXMK8YztZ0rOi7ZLnR5IgxvCK3iCL682FgKuTs=",
+    "kx_priv_b64": "cHFyc3R1dnd4eXp7fH1+f4CBgoOEhYaHiImKi4yNjo8=",
+    "kx_pub_b64": "I7e7jJGuAIcR+xKEZ4C83x4GX4Ib3+xJ9X58fc1MSCM="
+  },
+  "device_cert": {
+    "canonical": "snapbeam-device-cert-v1\n11111111-1111-4111-8111-111111111111\nbbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\nandroid\nP3cI1fXMK8YztZ0rOi7ZLnR5IgxvCK3iCL682FgKuTs=\nI7e7jJGuAIcR+xKEZ4C83x4GX4Ib3+xJ9X58fc1MSCM=\naaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n1797414000000",
+    "device_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    "issued_at": 1797414000000,
+    "issuer_device_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "platform": "android",
+    "signature_b64": "q6BhrHbLXGoBhSrf0k/cgJ/ikh0p+ALqOiAYzGhRUxBkiclbIL8yMzK4esEm2CTEd904BcX2C4mOe2sB0eWbDQ==",
+    "vault_id": "11111111-1111-4111-8111-111111111111"
+  },
+  "item_encryption": {
+    "aad": "item:11111111-1111-4111-8111-111111111111:22222222-2222-4222-8222-222222222222:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:1:text",
+    "blob_id": "",
+    "burn_after_read": false,
+    "ciphertext_b64": "ki+ruzjsaFxg5qlTxbtWF0IuILwi0a2miy4iL7T50hyI9DrEU3+Z+Y+pe09oWxl3arJ6uaxX1u5bIphNrFbxkVC7mNBH2USiMHswgyhlcSd0gzItb0rc8jo5Hby8ETF3TGLbcyBvxGYcu/hTaa+odsHj8uoOOGQlX4gt5Qgz8B0CBwB4Q805A1HA58ef/3b8mfB3G2HSu2zjei+O7YcYWt3YLRHheEZnMQGP/CsjkQxl6Q81kVlyZyyY67aProfrWmZaGFgWb7kncFT2X5K4Mx9CODLuTucQDnAjvy0kBuDtDfheuJ3AKR4UngY3tQSN/DjSH+BpSlO0SPUVrjNv4I8F9ue1kadH4PpBowhQMrHD/lk=",
+    "ciphertext_sha256_hex": "f0eb36c3aa9272057ac063b6397743039322dc6032c69aeada705cf6f7de29a4",
+    "epoch": 1,
+    "expires_at": 1797500400000,
+    "item_id": "22222222-2222-4222-8222-222222222222",
+    "item_key_b64": "Dl5FBAxPDntw4n3rspKgdNfnS+5FDGyWsIUYaFsz4GI=",
+    "kind": "text",
+    "meta_json": "{\"mime\":\"text/plain; charset=utf-8\",\"filename\":\"\",\"origin_app\":\"com.apple.Terminal\",\"content_sha256\":\"92350b794f5762c3e9d2e5b3c4a8cdbf8ff3acfe2c459d333ef36dae1133ebbf\",\"route\":\"clipboard\",\"burn_after_read\":false}",
+    "nonce_b64": "ERITFBUWFxgZGhsc",
+    "plaintext_frame_b64": "AAAA1HsibWltZSI6InRleHQvcGxhaW47IGNoYXJzZXQ9dXRmLTgiLCJmaWxlbmFtZSI6IiIsIm9yaWdpbl9hcHAiOiJjb20uYXBwbGUuVGVybWluYWwiLCJjb250ZW50X3NoYTI1NiI6IjkyMzUwYjc5NGY1NzYyYzNlOWQyZTViM2M0YThjZGJmOGZmM2FjZmUyYzQ1OWQzMzNlZjM2ZGFlMTEzM2ViYmYiLCJyb3V0ZSI6ImNsaXBib2FyZCIsImJ1cm5fYWZ0ZXJfcmVhZCI6ZmFsc2V9SGVsbG8gU25hcEJlYW0gRTJFRSDot6jnq6/lkIzmraXmtYvor5Ug8J+agA==",
+    "raw_content_b64": "SGVsbG8gU25hcEJlYW0gRTJFRSDot6jnq6/lkIzmraXmtYvor5Ug8J+agA==",
+    "sender_device_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "sig_canonical": "snapbeam-item-v1\n11111111-1111-4111-8111-111111111111\n22222222-2222-4222-8222-222222222222\naaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n1\ntext\n\nERITFBUWFxgZGhsc\nf0eb36c3aa9272057ac063b6397743039322dc6032c69aeada705cf6f7de29a4\n1797500400000\nfalse",
+    "signature_b64": "JdacYOW2V/eS6UqdqtUexhMkBsZWI38hgFqLJIir9IENaw3xV4tTXPoyinF4j87UJvMCy0SvqM0qqLzntJeYCg=="
+  },
+  "key_wrap": {
+    "aad": "keywrap:11111111-1111-4111-8111-111111111111:1:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    "ciphertext_b64": "GEyKhGkBcC7eu5997cmapin4U6204FY05puys2f0gl2vE4tR5W0qCkDD7dMgMzM1",
+    "eph_priv_b64": "kJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq8=",
+    "eph_pub_b64": "n9etbc/0KY3T+W1bGyr5EKBTWxSI1/j6uzSamCiAthU=",
+    "epoch": 1,
+    "epoch_key_b64": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8=",
+    "nonce_b64": "AQIDBAUGBwgJCgsM",
+    "sender_device_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "shared_secret_b64": "fAWHneGv6vbhKMEOjxqjuGB1ka7aZNFAOGhQd8FXqkY=",
+    "sig_canonical": "snapbeam-keywrap-sig-v1\n11111111-1111-4111-8111-111111111111\n1\naaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\nbbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\nn9etbc/0KY3T+W1bGyr5EKBTWxSI1/j6uzSamCiAthU=\nAQIDBAUGBwgJCgsM\nGEyKhGkBcC7eu5997cmapin4U6204FY05puys2f0gl2vE4tR5W0qCkDD7dMgMzM1",
+    "signature_b64": "PHhCLn4OxJK9hzRxtJnFU50yhjFHCgG22puxj9bwYbjIhG6YcHqsHH1S7SfOGYQbsAby9flQcU3fw/FLkl+3BQ==",
+    "target_device_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    "wrap_key_b64": "Fo+85xxVXp8TkzNAKdKCF2EtI9aWQmLil6pAZPO+PNA="
+  },
+  "revoke": {
+    "canonical": "snapbeam-revoke-v1\n11111111-1111-4111-8111-111111111111\nbbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\n2\naaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n1797415000000",
+    "issued_at": 1797415000000,
+    "issuer_device_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "new_epoch": 2,
+    "signature_b64": "c03qszvRRtZR0vyIg7gaY1C8tlyAHwBmRXVZmLAgC5a8n+cUvpoZiESRDQARpljKoODHrm9/Jtf8IBTyZgYRAg==",
+    "target_device_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+  },
+  "sas": {
+    "input": "snapbeam-sas-v1\n11111111-1111-4111-8111-111111111111\nbbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\nP3cI1fXMK8YztZ0rOi7ZLnR5IgxvCK3iCL682FgKuTs=\nI7e7jJGuAIcR+xKEZ4C83x4GX4Ib3+xJ9X58fc1MSCM=",
+    "sas_code": "121533"
+  },
+  "vault_id": "11111111-1111-4111-8111-111111111111"
+}

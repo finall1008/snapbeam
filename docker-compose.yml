@@ -1,0 +1,24 @@
+services:
+  snapbeam-server:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: snapbeam-server
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      SNAPBEAM_ADDR: ":8787"
+      SNAPBEAM_DATA_DIR: "/data"
+      SNAPBEAM_BOOTSTRAP_TOKEN: "${SNAPBEAM_BOOTSTRAP_TOKEN:-}"
+    volumes:
+      - snapbeam_data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8787/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  snapbeam_data:

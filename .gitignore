@@ -1,0 +1,35 @@
+# OS & Editors
+.DS_Store
+.idea/
+.vscode/
+
+# Server
+server/bin/
+server/data/
+*.db
+*.db-wal
+*.db-shm
+
+# macOS Swift
+macos/.build/
+macos/build/
+*.xcodeproj
+*.xcworkspace
+
+# Android Gradle
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Release & signing
+signing/
+*.jks
+*.keystore
+keystore.properties
+dist/
