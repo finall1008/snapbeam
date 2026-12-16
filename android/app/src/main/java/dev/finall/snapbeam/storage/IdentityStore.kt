@@ -85,6 +85,7 @@ data class IdentityState(
     val serverUrl: String = DEFAULT_SERVER_URL,
     val captureMode: CaptureMode = CaptureMode.CAPSULE,
     val ttlHours: Int = DEFAULT_TTL_HOURS,
+    val autoSyncClipboard: Boolean = true,
     val rootEnhance: Boolean = false,
     val blacklistPackages: List<String> = DEFAULT_BLACKLIST_PACKAGES,
 ) {
@@ -404,6 +405,7 @@ class IdentityStore(context: Context) {
             put("server_url", s.serverUrl)
             put("capture_mode", s.captureMode.wire)
             put("ttl_hours", s.ttlHours)
+            put("auto_sync_clipboard", s.autoSyncClipboard)
             put("root_enhance", s.rootEnhance)
             put("blacklist_packages", JSONArray(s.blacklistPackages))
         }
@@ -497,6 +499,7 @@ class IdentityStore(context: Context) {
             serverUrl = obj.optString("server_url", IdentityState.DEFAULT_SERVER_URL),
             captureMode = CaptureMode.fromString(obj.optString("capture_mode", "CAPSULE")),
             ttlHours = obj.optInt("ttl_hours", IdentityState.DEFAULT_TTL_HOURS).coerceIn(1, 24 * 30),
+            autoSyncClipboard = obj.optBoolean("auto_sync_clipboard", true),
             rootEnhance = obj.optBoolean("root_enhance", false),
             blacklistPackages = blacklist,
         )

@@ -1037,7 +1037,7 @@ public final class SyncEngine: ObservableObject {
         if !isSelf && autoSyncClipboard, let monitor = clipboardMonitor {
             if item.kind == .text && meta.route == .clipboard, let text = decrypted.textContent {
                 monitor.writeText(text)
-            } else if item.kind == .image && meta.route == .clipboard {
+            } else if item.kind == .image && (meta.route == .clipboard || meta.route == .inbox) {
                 monitor.writeImage(rawContent, mime: meta.mime)
             }
         }

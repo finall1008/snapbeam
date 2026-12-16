@@ -47,6 +47,7 @@ fun SettingsTab(
     onTestHealth: (String) -> Unit,
     onSelectCaptureMode: (CaptureMode) -> Unit,
     onSelectTtlHours: (Int) -> Unit,
+    onToggleAutoSyncClipboard: (Boolean) -> Unit,
     onToggleRootEnhance: (Boolean) -> Unit,
     onAddBlacklistPkg: (String) -> Unit,
     onRemoveBlacklistPkg: (String) -> Unit,
@@ -120,6 +121,12 @@ fun SettingsTab(
                     showValue = true,
                     renderInRootScaffold = true,
                     onSelectedIndexChange = { idx -> onSelectTtlHours(ttlOptions[idx]) },
+                )
+                SwitchPreference(
+                    checked = state.autoSyncClipboard,
+                    onCheckedChange = onToggleAutoSyncClipboard,
+                    title = "后台剪贴板自动同步",
+                    summary = "通过 Root/Shell 权限实时监听复制文本并加密推往 Mac（自动过滤密码管理与黑名单应用）",
                 )
                 SwitchPreference(
                     checked = state.rootEnhance,

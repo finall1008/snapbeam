@@ -436,12 +436,25 @@ class MainActivity : ComponentActivity() {
                                 onSelectTtlHours = { hours ->
                                     app.identityStore.update { it.copy(ttlHours = hours) }
                                 },
+                                onToggleAutoSyncClipboard = { enabled ->
+                                    app.identityStore.update { it.copy(autoSyncClipboard = enabled) }
+                                    SyncForegroundService.start(
+                                        this@MainActivity,
+                                        SyncForegroundService.ACTION_REFRESH_OBSERVERS,
+                                    )
+                                },
                                 onToggleRootEnhance = { enabled ->
                                     app.identityStore.update { it.copy(rootEnhance = enabled) }
                                     if (enabled) {
                                         scope.launch {
                                             val granted = withContext(Dispatchers.IO) { RootHelper.hasRootAccess() }
                                             suAvailable = granted
+                                            if (granted) {
+                                                SyncForegroundService.start(
+                                                    this@MainActivity,
+                                                    SyncForegroundService.ACTION_REFRESH_OBSERVERS,
+                                                )
+                                            }
                                             showToast(
                                                 if (granted) "已获得 Root 授权，焚毁推将静默删图并清理相册索引"
                                                 else "未检测到 Root 授权，请在 SukiSU / Magisk 为 SnapBeam 放行",

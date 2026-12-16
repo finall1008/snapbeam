@@ -128,17 +128,53 @@ public final class ClipboardMonitor: ObservableObject {
 
     public func writeImage(_ data: Data, mime: String = "image/png") {
         suppressHash(SnapBeamCrypto.sha256Hex(data))
+        let reps = Self.normalizeImageRepresentations(from: data, mime: mime)
+        if let pngData = reps.png {
+            suppressHash(SnapBeamCrypto.sha256Hex(pngData))
+        }
+        if let tiffData = reps.tiff {
+            suppressHash(SnapBeamCrypto.sha256Hex(tiffData))
+        }
+
         pasteboard.clearContents()
-        if mime.lowercased().contains("tiff") {
-            if let rep = NSBitmapImageRep(data: data),
-               let pngData = rep.representation(using: .png, properties: [:]) {
-                suppressHash(SnapBeamCrypto.sha256Hex(pngData))
-            }
-            pasteboard.setData(data, forType: .tiff)
+        let pbItem = NSPasteboardItem()
+        var wroteAny = false
+        if let pngData = reps.png {
+            pbItem.setData(pngData, forType: .png)
+            wroteAny = true
+        }
+        if let tiffData = reps.tiff {
+            pbItem.setData(tiffData, forType: .tiff)
+            wroteAny = true
+        }
+        if wroteAny {
+            pasteboard.writeObjects([pbItem])
         } else {
-            pasteboard.setData(data, forType: .png)
+            pasteboard.setData(data, forType: mime.lowercased().contains("tiff") ? .tiff : .png)
+        }
+        if let roundtrip = readCurrentContent(respectSuppression: false, ignoreSensitiveMarkers: true) {
+            suppressHash(roundtrip.sha256Hex)
         }
         lastChangeCount = pasteboard.changeCount
+    }
+
+    private static func normalizeImageRepresentations(from data: Data, mime: String) -> (png: Data?, tiff: Data?) {
+        let lowered = mime.lowercased()
+        let isAlreadyPNG = lowered.contains("png") || data.starts(with: [0x89, 0x50, 0x4E, 0x47])
+        let bitmapRep = NSBitmapImageRep(data: data) ?? NSImage(data: data).flatMap { img in
+            img.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) }
+        }
+        let pngData: Data? = if isAlreadyPNG {
+            data
+        } else {
+            bitmapRep?.representation(using: .png, properties: [:])
+        }
+        let tiffData: Data? = if lowered.contains("tiff") {
+            data
+        } else {
+            bitmapRep?.tiffRepresentation ?? NSImage(data: data)?.tiffRepresentation
+        }
+        return (pngData, tiffData)
     }
 
     public func suppressHash(_ sha256Hex: String, now: Date = Date()) {

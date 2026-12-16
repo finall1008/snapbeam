@@ -21,6 +21,7 @@ import androidx.core.content.ContextCompat
 import dev.finall.snapbeam.R
 import dev.finall.snapbeam.SnapBeamApp
 import dev.finall.snapbeam.capture.PrivacyFilter
+import dev.finall.snapbeam.capture.RootClipboardMonitor
 import dev.finall.snapbeam.capture.ScreenshotCapture
 import dev.finall.snapbeam.crypto.SnapBeamCrypto
 import dev.finall.snapbeam.net.ConnectionState
@@ -50,6 +51,7 @@ class SyncForegroundService : Service(), SyncEventSink {
     private lateinit var capsuleManager: SnapCapsuleManager
 
     private val pendingScreenshots = ConcurrentHashMap<String, ScreenshotCapture>()
+    private lateinit var rootClipboardMonitor: RootClipboardMonitor
 
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
         handleLocalClipboardChanged()
@@ -68,8 +70,12 @@ class SyncForegroundService : Service(), SyncEventSink {
 
         syncEngine.eventSink = this
         app.attachService(this)
+        rootClipboardMonitor = RootClipboardMonitor(this) { text, sourcePkg ->
+            handleCapturedClipboardText(text, sourcePkg)
+        }
         syncEngine.startRealtimeSync()
         app.screenshotObserver.start()
+        syncClipboardMonitorState()
 
         runCatching { clipboardManager.addPrimaryClipChangedListener(clipListener) }
 
@@ -85,6 +91,7 @@ class SyncForegroundService : Service(), SyncEventSink {
         when (intent?.action) {
             ACTION_REFRESH_OBSERVERS -> {
                 app.screenshotObserver.start()
+                syncClipboardMonitorState()
                 syncEngine.reconnectNow()
             }
             ACTION_PUSH_PENDING_SCREENSHOT -> {
@@ -115,6 +122,9 @@ class SyncForegroundService : Service(), SyncEventSink {
 
     override fun onDestroy() {
         runCatching { clipboardManager.removePrimaryClipChangedListener(clipListener) }
+        if (::rootClipboardMonitor.isInitialized) {
+            rootClipboardMonitor.stop()
+        }
         app.screenshotObserver.stop()
         if (syncEngine.eventSink === this) {
             syncEngine.eventSink = null
@@ -152,17 +162,39 @@ class SyncForegroundService : Service(), SyncEventSink {
         return app.isClipboardHashSuppressed(sha256)
     }
 
+    private fun syncClipboardMonitorState() {
+        if (!::rootClipboardMonitor.isInitialized) return
+        val state = app.identityStore.current
+        if (state.isVaultJoined && state.autoSyncClipboard) {
+            rootClipboardMonitor.start()
+        } else {
+            rootClipboardMonitor.stop()
+        }
+    }
+
     private fun handleLocalClipboardChanged() {
         val state = app.identityStore.current
-        if (!state.isVaultJoined || state.captureMode != CaptureMode.AUTO) return
+        if (!state.isVaultJoined || !state.autoSyncClipboard) return
         val clip = runCatching { clipboardManager.primaryClip }.getOrNull() ?: return
         val text = PrivacyFilter.extractPlainText(clip) ?: return
+        handleCapturedClipboardText(text, sourcePkg = "")
+    }
+
+    private fun handleCapturedClipboardText(text: String, sourcePkg: String) {
+        val state = app.identityStore.current
+        if (!state.isVaultJoined || !state.autoSyncClipboard) return
+        if (sourcePkg.equals(packageName, ignoreCase = true)) return
+        if (PrivacyFilter.isPackageBlacklisted(sourcePkg, state.blacklistPackages)) {
+            Log.i(TAG, "Filtered clipboard text from blacklisted app $sourcePkg")
+            return
+        }
         val hash = SnapBeamCrypto.sha256Hex(text.toByteArray(StandardCharsets.UTF_8))
         if (isClipboardHashSuppressed(hash)) return
         suppressClipboardHash(hash)
+        val origin = sourcePkg.ifBlank { packageName }
         serviceScope.launch(Dispatchers.IO) {
             runCatching {
-                syncEngine.sendText(text = text, route = "clipboard")
+                syncEngine.sendText(text = text, originApp = origin, route = "clipboard")
             }.onFailure {
                 Log.w(TAG, "Auto clipboard sync failed: ${it.message}")
             }

@@ -335,6 +335,103 @@ final class CoreUnitTests: XCTestCase {
         try await engineA.syncEvents()
         XCTAssertFalse(engineA.items.contains { $0.itemId == forged.item.itemId })
     }
+
+    @MainActor
+    func testWriteJPEGImageConvertsToPNGWithoutEchoLoop() {
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+
+        let monitor = ClipboardMonitor(pasteboard: pb, pollInterval: 0.5, suppressionTTL: 10.0)
+        var observed: [ClipboardContent] = []
+        monitor.onClipboardChanged = { observed.append($0) }
+
+        let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 8,
+            pixelsHigh: 8,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        let jpegData = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.9])!
+        monitor.writeImage(jpegData, mime: "image/jpeg")
+
+        let writtenPNG = pb.data(forType: .png)
+        XCTAssertNotNil(writtenPNG)
+        XCTAssertTrue(writtenPNG?.starts(with: [0x89, 0x50, 0x4E, 0x47]) == true)
+
+        monitor.pollOnce()
+        XCTAssertTrue(observed.isEmpty)
+        if case .image(let readData, let mime, _) = monitor.readCurrentContent(respectSuppression: false) {
+            XCTAssertEqual(mime, "image/png")
+            XCTAssertTrue(readData.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+        } else {
+            XCTFail("Expected converted PNG image from pasteboard")
+        }
+    }
+
+    @MainActor
+    func testSyncEngineWritesIncomingInboxImageToClipboard() async throws {
+        let dirA = try makeTempDir()
+        let dirB = try makeTempDir()
+        let pbB = NSPasteboard.withUniqueName()
+        defer {
+            pbB.releaseGlobally()
+            try? FileManager.default.removeItem(at: dirA)
+            try? FileManager.default.removeItem(at: dirB)
+        }
+
+        let storeA = try KeyStore(directoryURL: dirA, defaultDeviceName: "Android-Mock")
+        let storeB = try KeyStore(directoryURL: dirB, defaultDeviceName: "Mac-B")
+        let monitorB = ClipboardMonitor(pasteboard: pbB, pollInterval: 0.5, suppressionTTL: 10.0)
+
+        let server = InMemoryMockServer()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let host = "mock-img-\(UUID().uuidString.lowercased()).local"
+        MockURLProtocol.register(host: host, handler: server.handle)
+        defer { MockURLProtocol.unregister(host: host) }
+
+        let baseURL = "http://\(host)"
+        let engineA = SyncEngine(keyStore: storeA, apiClient: APIClient(baseURLString: baseURL, session: session))
+        let engineB = SyncEngine(keyStore: storeB, apiClient: APIClient(baseURLString: baseURL, session: session))
+        engineB.attachClipboardMonitor(monitorB)
+
+        try await engineA.bootstrapVault(startSync: false)
+        let pairing = try await engineA.createPairing()
+        let reg = try await engineB.registerWithPairCode(pairing.pairCode)
+        _ = try await engineA.refreshDevices()
+        try await engineA.approveDevice(reg.deviceId)
+        try await engineB.waitForApproval(timeoutSeconds: 5, pollIntervalSeconds: 0.05, startSync: false)
+
+        let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 6,
+            pixelsHigh: 6,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        let jpegData = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.9])!
+        _ = try await engineA.sendImage(jpegData, filename: "shot.jpg", mime: "image/jpeg", route: .inbox)
+
+        try await engineB.syncEvents()
+        if case .image(let data, let mime, _) = monitorB.readCurrentContent(respectSuppression: false) {
+            XCTAssertEqual(mime, "image/png")
+            XCTAssertTrue(data.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+        } else {
+            XCTFail("Expected incoming inbox image to be written to Mac clipboard")
+        }
+    }
 }
 
 private final class MockURLProtocol: URLProtocol, @unchecked Sendable {
