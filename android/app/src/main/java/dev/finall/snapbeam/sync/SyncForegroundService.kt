@@ -217,7 +217,7 @@ class SyncForegroundService : Service(), SyncEventSink {
         val hash = SnapBeamCrypto.sha256Hex(text.toByteArray(StandardCharsets.UTF_8))
         suppressClipboardHash(hash)
         serviceScope.launch {
-            runCatching {
+            val copied = runCatching {
                 val clip = ClipData.newPlainText("SnapBeam", text)
                 if (item.burnAfterRead) {
                     clip.description.extras = PersistableBundle().apply {
@@ -225,15 +225,19 @@ class SyncForegroundService : Service(), SyncEventSink {
                     }
                 }
                 clipboardManager.setPrimaryClip(clip)
+                true
             }.onFailure {
                 Log.w(TAG, "Failed writing remote text to clipboard: ${it.message}")
+            }.getOrDefault(false)
+
+            if (!copied) {
+                val preview = if (item.burnAfterRead) "阅后即焚文本（已自动清除云端）" else text.take(64)
+                postAlertNotification(
+                    id = ALERTS_CLIP_BASE_ID + (item.itemId.hashCode() and 0x0FFF),
+                    title = "来自 ${item.senderName} 的剪贴板",
+                    body = preview,
+                )
             }
-            val preview = if (item.burnAfterRead) "阅后即焚文本（已自动清除云端）" else text.take(64)
-            postAlertNotification(
-                id = ALERTS_CLIP_BASE_ID + (item.itemId.hashCode() and 0x0FFF),
-                title = "来自 ${item.senderName} 的剪贴板",
-                body = preview,
-            )
         }
     }
 
