@@ -50,6 +50,7 @@ class SyncEngine(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
+    private val catchUpMutex = Mutex()
     private val wsLock = Any()
 
     private val _connectionState = MutableStateFlow(ConnectionState.DISCONNECTED)
@@ -553,7 +554,7 @@ class SyncEngine(
         }
     }
 
-    private suspend fun catchUpEvents() {
+    private suspend fun catchUpEvents() = catchUpMutex.withLock {
         var afterSeq = store.current.lastSeq
         while (true) {
             val resp = api.getEvents(store.current, afterSeq, limit = 100)
@@ -588,9 +589,18 @@ class SyncEngine(
                     runCatching {
                         val ev = WireJson.eventFromJson(JSONObject(text))
                         processServerEvent(ev)
+                        var hasGap = false
                         store.update { cur ->
-                            if (ev.seq > cur.lastSeq) cur.copy(lastSeq = ev.seq) else cur
+                            when {
+                                ev.seq == cur.lastSeq + 1L -> cur.copy(lastSeq = ev.seq)
+                                ev.seq > cur.lastSeq + 1L -> {
+                                    hasGap = true
+                                    cur
+                                }
+                                else -> cur
+                            }
                         }
+                        if (hasGap) catchUpEvents()
                     }.onFailure {
                         Log.w(TAG, "WS message parse/handle error: ${it.message}")
                     }

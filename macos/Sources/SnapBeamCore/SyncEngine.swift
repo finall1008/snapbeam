@@ -83,9 +83,11 @@ public final class SyncEngine: ObservableObject {
     public weak var clipboardMonitor: ClipboardMonitor?
 
     private var processedItemIds: Set<String> = []
+    private var inFlightItemTasks: [String: Task<Void, Error>] = [:]
     private var burnDeletedItemIds: Set<String> = []
     private var isSyncingEvents = false
     private var needsResyncEvents = false
+    private var syncWaiters: [CheckedContinuation<Void, Error>] = []
     private var pollingTask: Task<Void, Never>?
 
     public init(keyStore: KeyStore, apiClient: APIClient? = nil) {
@@ -784,36 +786,59 @@ public final class SyncEngine: ObservableObject {
     public func syncEvents(limit: Int = 100) async throws {
         if isSyncingEvents {
             needsResyncEvents = true
+            try await withCheckedThrowingContinuation { continuation in
+                syncWaiters.append(continuation)
+            }
             return
         }
         isSyncingEvents = true
-        defer { isSyncingEvents = false }
-
-        repeat {
+        do {
+            repeat {
+                let waitersForThisPass = syncWaiters
+                syncWaiters.removeAll()
+                needsResyncEvents = false
+                do {
+                    try await performSyncEventsPass(limit: limit)
+                    waitersForThisPass.forEach { $0.resume() }
+                } catch {
+                    waitersForThisPass.forEach { $0.resume(throwing: error) }
+                    throw error
+                }
+            } while needsResyncEvents
+            isSyncingEvents = false
+        } catch {
+            isSyncingEvents = false
+            let remaining = syncWaiters
+            syncWaiters.removeAll()
             needsResyncEvents = false
-            while true {
-                let after = keyStore.state.lastSeq
-                let resp = try await withRevokeCheck {
-                    try await apiClient.getEvents(after: after, limit: limit, identity: keyStore.identity)
-                }
-                if resp.events.isEmpty {
-                    if resp.latestSeq > after {
-                        try keyStore.update { $0.lastSeq = max($0.lastSeq, resp.latestSeq) }
-                    }
-                    break
-                }
-                for event in resp.events {
-                    await handleIncomingEvent(event)
-                }
-                let maxBatchSeq = resp.events.map(\.seq).max() ?? after
-                if maxBatchSeq > after {
-                    try keyStore.update { $0.lastSeq = max($0.lastSeq, maxBatchSeq) }
-                }
-                if resp.events.count < limit {
-                    break
-                }
+            remaining.forEach { $0.resume(throwing: error) }
+            throw error
+        }
+    }
+
+    private func performSyncEventsPass(limit: Int) async throws {
+        while true {
+            let after = keyStore.state.lastSeq
+            let resp = try await withRevokeCheck {
+                try await apiClient.getEvents(after: after, limit: limit, identity: keyStore.identity)
             }
-        } while needsResyncEvents
+            if resp.events.isEmpty {
+                if resp.latestSeq > after {
+                    try keyStore.update { $0.lastSeq = max($0.lastSeq, resp.latestSeq) }
+                }
+                break
+            }
+            for event in resp.events {
+                await handleIncomingEvent(event, advanceLastSeqSequentially: false)
+            }
+            let maxBatchSeq = resp.events.map(\.seq).max() ?? after
+            if maxBatchSeq > after {
+                try keyStore.update { $0.lastSeq = max($0.lastSeq, maxBatchSeq) }
+            }
+            if resp.events.count < limit {
+                break
+            }
+        }
     }
 
     public func deleteItem(_ itemId: String) async throws {
@@ -830,7 +855,7 @@ public final class SyncEngine: ObservableObject {
         items.removeAll { $0.itemId == itemId }
     }
 
-    public func handleIncomingEvent(_ event: SyncEvent) async {
+    public func handleIncomingEvent(_ event: SyncEvent, advanceLastSeqSequentially: Bool = true) async {
         do {
             switch event.type {
             case .itemCreated:
@@ -866,8 +891,15 @@ public final class SyncEngine: ObservableObject {
                 break
             }
 
-            if event.seq > keyStore.state.lastSeq {
-                try? keyStore.update { $0.lastSeq = max($0.lastSeq, event.seq) }
+            if advanceLastSeqSequentially {
+                let currentSeq = keyStore.state.lastSeq
+                if event.seq == currentSeq + 1 {
+                    try? keyStore.update { $0.lastSeq = max($0.lastSeq, event.seq) }
+                } else if event.seq > currentSeq + 1 {
+                    Task { [weak self] in
+                        try? await self?.syncEvents()
+                    }
+                }
             }
         } catch {
             handleError(error)
@@ -877,6 +909,28 @@ public final class SyncEngine: ObservableObject {
     private func processIncomingSyncItem(_ item: SyncItem, seq: Int64, createdAt: Int64) async throws {
         guard let myVaultId = keyStore.state.vaultId, item.vaultId == myVaultId else { return }
 
+        if processedItemIds.contains(item.itemId) || burnDeletedItemIds.contains(item.itemId) {
+            return
+        }
+
+        if let existingTask = inFlightItemTasks[item.itemId] {
+            try await existingTask.value
+            return
+        }
+
+        let task = Task { @MainActor in
+            try await self.performProcessIncomingSyncItem(item, vaultId: myVaultId, seq: seq, createdAt: createdAt)
+        }
+        inFlightItemTasks[item.itemId] = task
+        defer {
+            if inFlightItemTasks[item.itemId] != nil {
+                inFlightItemTasks.removeValue(forKey: item.itemId)
+            }
+        }
+        try await task.value
+    }
+
+    private func performProcessIncomingSyncItem(_ item: SyncItem, vaultId myVaultId: String, seq: Int64, createdAt: Int64) async throws {
         if processedItemIds.contains(item.itemId) || burnDeletedItemIds.contains(item.itemId) {
             return
         }
