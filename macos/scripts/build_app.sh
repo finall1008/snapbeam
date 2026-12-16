@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MACOS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-SNAPBEAM_VERSION="${SNAPBEAM_VERSION:-0.1.1}"
+SNAPBEAM_VERSION="${SNAPBEAM_VERSION:-0.1.2}"
 SNAPBEAM_BUILD="${SNAPBEAM_BUILD:-1}"
 
 cd "${MACOS_DIR}"

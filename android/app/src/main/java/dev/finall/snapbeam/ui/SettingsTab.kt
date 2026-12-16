@@ -126,9 +126,11 @@ fun SettingsTab(
                     onCheckedChange = onToggleRootEnhance,
                     title = "Root 静默清理增强",
                     summary = if (suAvailable) {
-                        "已检测到 su，开启后“焚毁推”可静默删除本地截图"
+                        "已检测到 Root 授权，开启后“焚毁推”将静默删图并同步清理相册 MediaStore 索引"
+                    } else if (state.rootEnhance) {
+                        "暂未检测到 Root 授权（请在 SukiSU / Magisk 为 SnapBeam 放行），将弹出系统删除确认"
                     } else {
-                        "未检测到 su，将优雅降级为标准 MediaStore 删除"
+                        "未检测到 su（SukiSU 授权后可开启，否则通过系统删除确认弹窗清理本地截图与索引）"
                     },
                 )
             }

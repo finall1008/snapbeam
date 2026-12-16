@@ -46,6 +46,13 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.MediaDeleteConfirmActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:theme="@style/Theme.SnapBeam.Translucent" />
+
         <service
             android:name=".sync.SyncForegroundService"
             android:exported="false"

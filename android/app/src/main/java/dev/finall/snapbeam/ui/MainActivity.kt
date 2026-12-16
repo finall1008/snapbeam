@@ -165,8 +165,10 @@ class MainActivity : ComponentActivity() {
 
             val scope = rememberCoroutineScope()
 
-            LaunchedEffect(Unit) {
-                suAvailable = withContext(Dispatchers.IO) { RootHelper.isSuAvailable() }
+            LaunchedEffect(state.rootEnhance) {
+                suAvailable = withContext(Dispatchers.IO) {
+                    RootHelper.isSuAvailable(checkActiveGrant = state.rootEnhance)
+                }
             }
 
             MiuixTheme(controller = theme) {
@@ -436,6 +438,22 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onToggleRootEnhance = { enabled ->
                                     app.identityStore.update { it.copy(rootEnhance = enabled) }
+                                    if (enabled) {
+                                        scope.launch {
+                                            val granted = withContext(Dispatchers.IO) { RootHelper.hasRootAccess() }
+                                            suAvailable = granted
+                                            showToast(
+                                                if (granted) "已获得 Root 授权，焚毁推将静默删图并清理相册索引"
+                                                else "未检测到 Root 授权，请在 SukiSU / Magisk 为 SnapBeam 放行",
+                                            )
+                                        }
+                                    } else {
+                                        scope.launch {
+                                            suAvailable = withContext(Dispatchers.IO) {
+                                                RootHelper.isSuAvailable(checkActiveGrant = false)
+                                            }
+                                        }
+                                    }
                                 },
                                 onAddBlacklistPkg = { pkg ->
                                     app.identityStore.update { cur ->

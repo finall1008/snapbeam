@@ -15,6 +15,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import dev.finall.snapbeam.capture.LocalDeleteResult
 import dev.finall.snapbeam.capture.RootHelper
 import dev.finall.snapbeam.capture.ScreenshotCapture
 import dev.finall.snapbeam.net.SyncEngine
@@ -99,6 +100,7 @@ class SnapCapsuleManager(
                     autoDismissMs = 3000L,
                 )
             }
+            var localDeleteResult: LocalDeleteResult? = null
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
                     syncEngine.sendImage(
@@ -111,7 +113,7 @@ class SnapCapsuleManager(
                         localImageUri = if (burnAfterRead) "" else capture.uri.toString(),
                     )
                     if (burnAfterRead) {
-                        RootHelper.deleteMediaQuietly(
+                        localDeleteResult = RootHelper.deleteMediaQuietly(
                             context = context,
                             uri = capture.uri,
                             rootEnhance = store.current.rootEnhance,
@@ -126,11 +128,15 @@ class SnapCapsuleManager(
             if (canShowOverlay()) {
                 showStatusCapsuleOnMain(
                     text = when {
-                        ok && burnAfterRead -> "🔥 已焚毁推送"
-                        ok -> "✓ 已推往 Mac"
-                        else -> "✕ 推送失败"
+                        !ok -> "✕ 推送失败"
+                        burnAfterRead -> when (localDeleteResult) {
+                            LocalDeleteResult.DELETED -> "🔥 已焚毁并清理本地"
+                            LocalDeleteResult.PENDING_USER_CONFIRM -> "🔥 云端已焚 · 请确认删本地"
+                            else -> "🔥 云端已焚 · 本地删除失败"
+                        }
+                        else -> "✓ 已推往 Mac"
                     },
-                    autoDismissMs = 1500L,
+                    autoDismissMs = 1800L,
                 )
             }
         }
