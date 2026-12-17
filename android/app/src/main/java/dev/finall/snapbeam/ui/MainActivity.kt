@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
@@ -40,7 +39,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import dev.finall.snapbeam.SnapBeamApp
@@ -49,7 +47,9 @@ import dev.finall.snapbeam.capture.RootHelper
 import dev.finall.snapbeam.capture.ScreenshotObserver
 import dev.finall.snapbeam.crypto.SnapBeamCrypto
 import dev.finall.snapbeam.net.PairingResponse
+import dev.finall.snapbeam.storage.ClipboardImageCache
 import dev.finall.snapbeam.storage.IdentityState
+import dev.finall.snapbeam.storage.SyncHistoryItem
 import dev.finall.snapbeam.sync.SyncForegroundService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -73,6 +73,7 @@ import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.window.WindowDialog
+import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 
 class MainActivity : ComponentActivity() {
@@ -80,7 +81,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var app: SnapBeamApp
     private val permissionState = mutableStateOf(
         PermissionStatus(
-            notificationsGranted = false,
             mediaGranted = false,
             overlayGranted = false,
         ),
@@ -88,16 +88,6 @@ class MainActivity : ComponentActivity() {
     private val dialogNotice = mutableStateOf<String?>(null)
     private val burnAfterReadFlag = mutableStateOf(false)
     private val selectedTabState = mutableIntStateOf(0)
-
-    private val requestNotifLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        refreshPermissionState()
-        showToast(if (granted) "已获得通知权限" else "通知权限未开启，后台连接可能受限")
-        if (granted) {
-            SyncForegroundService.start(this, SyncForegroundService.ACTION_REFRESH_OBSERVERS)
-        }
-    }
 
     private val requestMediaLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -265,9 +255,6 @@ class MainActivity : ComponentActivity() {
                                     )
                                     showToast("正在重连加密通道…")
                                 },
-                                onRequestNotifications = {
-                                    requestNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                },
                                 onRequestMedia = {
                                     requestMediaLauncher.launch(
                                         arrayOf(
@@ -291,6 +278,7 @@ class MainActivity : ComponentActivity() {
                                     )
                                 },
                                 onCopyText = { text -> copyTextWithAntiLoop(text) },
+                                onCopyImage = { item -> copyImageToClipboardWithAntiLoop(item) },
                                 onDeleteItem = { item ->
                                     scope.launch {
                                         app.syncEngine.deleteItemRemote(item.itemId)
@@ -540,14 +528,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshPermissionState() {
-        val notif = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.POST_NOTIFICATIONS,
-        ) == PackageManager.PERMISSION_GRANTED
         val media = ScreenshotObserver.hasMediaPermission(this)
         val overlay = Settings.canDrawOverlays(this)
         permissionState.value = PermissionStatus(
-            notificationsGranted = notif,
             mediaGranted = media,
             overlayGranted = overlay,
         )
@@ -556,7 +539,7 @@ class MainActivity : ComponentActivity() {
     private fun pushClipboardFromUi(burnAfterRead: Boolean) {
         val cm = getSystemService(ClipboardManager::class.java)
         val clip = runCatching { cm.primaryClip }.getOrNull()
-        if (clip == null) {
+        if (clip == null || clip.itemCount <= 0) {
             showToast("当前剪贴板为空")
             return
         }
@@ -564,9 +547,48 @@ class MainActivity : ComponentActivity() {
             dialogNotice.value = "检测到系统标记为敏感内容（EXTRA_IS_SENSITIVE），已自动拦截。"
             return
         }
+
+        val uri = clip.getItemAt(0).uri
+        if (uri != null) {
+            val desc = clip.description
+            val clipMime = (0 until desc.mimeTypeCount)
+                .map { desc.getMimeType(it) }
+                .firstOrNull { it.startsWith("image/", ignoreCase = true) }
+                ?: runCatching { contentResolver.getType(uri) }.getOrNull()
+                    ?.takeIf { it.startsWith("image/", ignoreCase = true) }
+
+            if (clipMime != null) {
+                lifecycleScope.launch {
+                    showToast("正在加密推送剪贴板图片…")
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            val bytes = readUriBytesBounded(uri) ?: error("无法读取剪贴板图片或超过 20MB 限制")
+                            val hash = SnapBeamCrypto.sha256Hex(bytes)
+                            app.suppressClipboardHash(hash)
+                            val ext = ClipboardImageCache.extensionForMimeOrBytes(clipMime, bytes)
+                            app.syncEngine.sendImage(
+                                imageBytes = bytes,
+                                mime = clipMime,
+                                filename = queryDisplayName(uri) ?: "clipboard.$ext",
+                                originApp = packageName,
+                                route = "clipboard",
+                                burnAfterRead = burnAfterRead,
+                                localImageUri = uri.toString(),
+                            )
+                        }
+                    }.onSuccess {
+                        showToast(if (burnAfterRead) "已加密推送剪贴板图片（阅后即焚）" else "已加密推送剪贴板图片")
+                    }.onFailure { err ->
+                        dialogNotice.value = "推送图片失败：${err.message}"
+                    }
+                }
+                return
+            }
+        }
+
         val text = PrivacyFilter.extractPlainText(clip)
         if (text.isNullOrBlank()) {
-            showToast("剪贴板中没有可推送的纯文本")
+            showToast("剪贴板中没有可推送的文本或图片")
             return
         }
         val hash = SnapBeamCrypto.sha256Hex(text.toByteArray(StandardCharsets.UTF_8))
@@ -586,6 +608,22 @@ class MainActivity : ComponentActivity() {
             }.onFailure { err ->
                 dialogNotice.value = "推送失败：${err.message}"
             }
+        }
+    }
+
+    private fun readUriBytesBounded(uri: Uri, maxBytes: Int = 20 * 1024 * 1024): ByteArray? {
+        return contentResolver.openInputStream(uri)?.use { input ->
+            val baos = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) return null
+                baos.write(buf, 0, n)
+            }
+            baos.toByteArray().takeIf { it.isNotEmpty() }
         }
     }
 
@@ -625,6 +663,20 @@ class MainActivity : ComponentActivity() {
             cm.setPrimaryClip(ClipData.newPlainText("SnapBeam", text))
         }
         showToast("已复制到剪贴板")
+    }
+
+    private fun copyImageToClipboardWithAntiLoop(item: SyncHistoryItem) {
+        if (item.localImageUri.isBlank()) return
+        if (item.contentSha256.isNotBlank()) {
+            app.suppressClipboardHash(item.contentSha256)
+        }
+        val cm = getSystemService(ClipboardManager::class.java)
+        val ok = runCatching {
+            val uri = Uri.parse(item.localImageUri)
+            cm.setPrimaryClip(ClipData.newUri(contentResolver, "SnapBeam", uri))
+            true
+        }.getOrDefault(false)
+        showToast(if (ok) "已复制图片到剪贴板" else "复制图片失败，缓存可能已清理")
     }
 
     private fun showToast(message: String) {

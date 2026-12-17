@@ -126,7 +126,7 @@ fun SettingsTab(
                     checked = state.autoSyncClipboard,
                     onCheckedChange = onToggleAutoSyncClipboard,
                     title = "后台剪贴板自动同步",
-                    summary = "通过 Root/Shell 权限实时监听复制文本并加密推往 Mac（自动过滤密码管理与黑名单应用）",
+                    summary = "通过 Root/Shell 权限实时监听复制的文本与图片并静默同步至 Mac（自动过滤密码管理与黑名单应用）",
                 )
                 SwitchPreference(
                     checked = state.rootEnhance,

@@ -274,6 +274,19 @@ final class CoreUnitTests: XCTestCase {
         } else {
             XCTFail("Expected image content from TIFF pasteboard")
         }
+
+        // Local public.jpeg write is also readable (AppKit may expose .png/.tiff automatically)
+        let jpegData = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.9])!
+        pb.clearContents()
+        pb.setData(jpegData, forType: NSPasteboard.PasteboardType("public.jpeg"))
+        monitor.pollOnce()
+        XCTAssertEqual(observed.count, 3)
+        if case .image(let data, let mime, _) = observed[2] {
+            XCTAssertTrue(mime == "image/png" || mime == "image/jpeg")
+            XCTAssertFalse(data.isEmpty)
+        } else {
+            XCTFail("Expected image content from public.jpeg pasteboard")
+        }
     }
 
     @MainActor

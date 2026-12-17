@@ -1,14 +1,12 @@
 package dev.finall.snapbeam.net
 
-import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
-import android.os.Environment
-import android.provider.MediaStore
 import android.util.Log
 import dev.finall.snapbeam.crypto.ItemMeta
 import dev.finall.snapbeam.crypto.KeyWrapPayload
 import dev.finall.snapbeam.crypto.SnapBeamCrypto
+import dev.finall.snapbeam.storage.ClipboardImageCache
 import dev.finall.snapbeam.storage.IdentityState
 import dev.finall.snapbeam.storage.IdentityStore
 import dev.finall.snapbeam.storage.SyncHistoryItem
@@ -722,10 +720,11 @@ class SyncEngine(
             textContent = String(decrypted.rawContent, StandardCharsets.UTF_8)
         } else if (wire.kind == "image") {
             eventSink?.onImageSaveAntiLoopPrepare(decrypted.meta.contentSha256)
-            savedUri = saveImageToPictures(
+            savedUri = ClipboardImageCache.saveForClipboard(
+                context = context,
+                itemId = wire.itemId,
                 bytes = decrypted.rawContent,
                 mime = decrypted.meta.mime,
-                filename = decrypted.meta.filename.ifBlank { "SnapBeam_${wire.itemId.take(8)}.png" },
             )
             savedUriStr = savedUri?.toString().orEmpty()
         }
@@ -761,34 +760,6 @@ class SyncEngine(
         if (historyItem.burnAfterRead) {
             runCatching { api.deleteItem(store.current, wire.itemId) }
             store.markHistoryBurned(wire.itemId)
-        }
-    }
-
-    private fun saveImageToPictures(bytes: ByteArray, mime: String, filename: String): Uri? {
-        val resolver = context.contentResolver
-        val normalizedMime = if (mime.startsWith("image/")) mime else "image/png"
-        val cleanName = filename.ifBlank { "SnapBeam_${System.currentTimeMillis()}.png" }
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, cleanName)
-            put(MediaStore.Images.Media.MIME_TYPE, normalizedMime)
-            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/SnapBeam")
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
-        return try {
-            resolver.openOutputStream(uri)?.use { os ->
-                os.write(bytes)
-                os.flush()
-            } ?: error("Cannot open output stream for $uri")
-            val finish = ContentValues().apply {
-                put(MediaStore.Images.Media.IS_PENDING, 0)
-            }
-            resolver.update(uri, finish, null, null)
-            uri
-        } catch (e: Exception) {
-            runCatching { resolver.delete(uri, null, null) }
-            Log.e(TAG, "Failed saving received image: ${e.message}")
-            null
         }
     }
 

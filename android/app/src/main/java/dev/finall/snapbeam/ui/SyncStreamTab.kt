@@ -46,11 +46,10 @@ import java.text.DateFormat
 import java.util.Date
 
 data class PermissionStatus(
-    val notificationsGranted: Boolean,
     val mediaGranted: Boolean,
     val overlayGranted: Boolean,
 ) {
-    val allGranted: Boolean get() = notificationsGranted && mediaGranted && overlayGranted
+    val allGranted: Boolean get() = mediaGranted && overlayGranted
 }
 
 @Composable
@@ -62,12 +61,12 @@ fun SyncStreamTab(
     burnAfterRead: Boolean,
     onBurnAfterReadChange: (Boolean) -> Unit,
     onReconnect: () -> Unit,
-    onRequestNotifications: () -> Unit,
     onRequestMedia: () -> Unit,
     onRequestOverlay: () -> Unit,
     onPushClipboard: () -> Unit,
     onPickImage: () -> Unit,
     onCopyText: (String) -> Unit,
+    onCopyImage: (SyncHistoryItem) -> Unit,
     onDeleteItem: (SyncHistoryItem) -> Unit,
     onGoToPairing: () -> Unit,
     scrollBehavior: ScrollBehavior,
@@ -176,13 +175,6 @@ fun SyncStreamTab(
             item {
                 SmallTitle(text = "待开启权限")
                 Card(modifier = Modifier.fillMaxWidth()) {
-                    if (!permissions.notificationsGranted) {
-                        ArrowPreference(
-                            title = "通知权限",
-                            summary = "保持加密通道常驻及静默消息提醒",
-                            onClick = onRequestNotifications,
-                        )
-                    }
                     if (!permissions.mediaGranted) {
                         ArrowPreference(
                             title = "相册读取权限",
@@ -320,6 +312,22 @@ fun SyncStreamTab(
                         ) {
                             Text(
                                 text = "复制",
+                                maxLines = 1,
+                                style = MiuixTheme.textStyles.button,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    } else if (detail.kind == "image" && detail.localImageUri.isNotBlank()) {
+                        Button(
+                            onClick = {
+                                onCopyImage(detail)
+                                activeDetailItem = null
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColorsPrimary(),
+                        ) {
+                            Text(
+                                text = "复制图片",
                                 maxLines = 1,
                                 style = MiuixTheme.textStyles.button,
                                 fontWeight = FontWeight.Medium,

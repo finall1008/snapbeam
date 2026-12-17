@@ -107,6 +107,8 @@ public final class ClipboardMonitor: ObservableObject {
             } else {
                 content = .image(data: tiffData, mime: "image/tiff", filename: "clipboard.tiff")
             }
+        } else if let jpegData = pasteboard.data(forType: NSPasteboard.PasteboardType("public.jpeg")), !jpegData.isEmpty {
+            content = .image(data: jpegData, mime: "image/jpeg", filename: "clipboard.jpg")
         } else {
             content = nil
         }

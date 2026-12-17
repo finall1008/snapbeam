@@ -24,21 +24,20 @@ import dev.finall.snapbeam.capture.PrivacyFilter
 import dev.finall.snapbeam.capture.RootClipboardMonitor
 import dev.finall.snapbeam.capture.ScreenshotCapture
 import dev.finall.snapbeam.crypto.SnapBeamCrypto
-import dev.finall.snapbeam.net.ConnectionState
 import dev.finall.snapbeam.net.SyncEventSink
 import dev.finall.snapbeam.net.SyncEngine
 import dev.finall.snapbeam.overlay.SnapCapsuleManager
 import dev.finall.snapbeam.storage.CaptureMode
+import dev.finall.snapbeam.storage.ClipboardImageCache
 import dev.finall.snapbeam.storage.SyncHistoryItem
 import dev.finall.snapbeam.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.ConcurrentHashMap
 
 class SyncForegroundService : Service(), SyncEventSink {
 
@@ -49,8 +48,6 @@ class SyncForegroundService : Service(), SyncEventSink {
     private lateinit var notificationManager: NotificationManager
     private lateinit var clipboardManager: ClipboardManager
     private lateinit var capsuleManager: SnapCapsuleManager
-
-    private val pendingScreenshots = ConcurrentHashMap<String, ScreenshotCapture>()
     private lateinit var rootClipboardMonitor: RootClipboardMonitor
 
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
@@ -66,24 +63,20 @@ class SyncForegroundService : Service(), SyncEventSink {
         clipboardManager = getSystemService(ClipboardManager::class.java)
 
         createNotificationChannels()
-        startForegroundCompat(buildOngoingNotification(syncEngine.connectionState.value))
+        startForegroundCompat(buildOngoingNotification())
 
         syncEngine.eventSink = this
         app.attachService(this)
-        rootClipboardMonitor = RootClipboardMonitor(this) { text, sourcePkg ->
-            handleCapturedClipboardText(text, sourcePkg)
-        }
+        rootClipboardMonitor = RootClipboardMonitor(
+            context = this,
+            onTextCaptured = ::handleCapturedClipboardText,
+            onImageCaptured = ::handleCapturedClipboardImage,
+        )
         syncEngine.startRealtimeSync()
         app.screenshotObserver.start()
         syncClipboardMonitorState()
 
         runCatching { clipboardManager.addPrimaryClipChangedListener(clipListener) }
-
-        serviceScope.launch {
-            syncEngine.connectionState.collectLatest { state ->
-                notificationManager.notify(ONGOING_NOTIFICATION_ID, buildOngoingNotification(state))
-            }
-        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -93,25 +86,6 @@ class SyncForegroundService : Service(), SyncEventSink {
                 app.screenshotObserver.start()
                 syncClipboardMonitorState()
                 syncEngine.reconnectNow()
-            }
-            ACTION_PUSH_PENDING_SCREENSHOT -> {
-                val id = intent.getStringExtra(EXTRA_CAPTURE_ID)
-                val burn = intent.getBooleanExtra(EXTRA_BURN_AFTER_READ, false)
-                val notifId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
-                if (notifId > 0) notificationManager.cancel(notifId)
-                if (!id.isNullOrBlank()) {
-                    pendingScreenshots.remove(id)?.let { capture ->
-                        capsuleManager.uploadCapture(capture, burnAfterRead = burn)
-                    }
-                }
-            }
-            ACTION_DISMISS_PENDING_SCREENSHOT -> {
-                val id = intent.getStringExtra(EXTRA_CAPTURE_ID)
-                val notifId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
-                if (notifId > 0) notificationManager.cancel(notifId)
-                if (!id.isNullOrBlank()) {
-                    pendingScreenshots.remove(id)
-                }
             }
             ACTION_PUSH_CURRENT_CLIPBOARD -> {
                 pushCurrentClipboardExplicit()
@@ -142,15 +116,8 @@ class SyncForegroundService : Service(), SyncEventSink {
         if (!state.isVaultJoined) return
         when (state.captureMode) {
             CaptureMode.MANUAL -> Unit
-            CaptureMode.AUTO -> {
-                capsuleManager.showAutoSyncFeedbackAndUpload(capture)
-            }
-            CaptureMode.CAPSULE -> {
-                val shown = capsuleManager.showCaptureCapsule(capture)
-                if (!shown) {
-                    postScreenshotFallbackNotification(capture)
-                }
-            }
+            CaptureMode.AUTO -> capsuleManager.showAutoSyncFeedbackAndUpload(capture)
+            CaptureMode.CAPSULE -> capsuleManager.showCaptureCapsule(capture)
         }
     }
 
@@ -176,6 +143,27 @@ class SyncForegroundService : Service(), SyncEventSink {
         val state = app.identityStore.current
         if (!state.isVaultJoined || !state.autoSyncClipboard) return
         val clip = runCatching { clipboardManager.primaryClip }.getOrNull() ?: return
+        if (PrivacyFilter.isClipboardSensitive(clip)) return
+
+        val imageMeta = extractClipboardImageUri(clip)
+        if (imageMeta != null) {
+            val (uri, mime) = imageMeta
+            if (uri.authority.equals("$packageName.fileprovider", ignoreCase = true)) {
+                return
+            }
+            serviceScope.launch(Dispatchers.IO) {
+                val bytes = readUriBytesBounded(uri) ?: return@launch
+                val ext = ClipboardImageCache.extensionForMimeOrBytes(mime, bytes)
+                handleCapturedClipboardImage(
+                    bytes = bytes,
+                    mime = mime,
+                    filename = "clipboard.$ext",
+                    sourcePkg = "",
+                )
+            }
+            return
+        }
+
         val text = PrivacyFilter.extractPlainText(clip) ?: return
         handleCapturedClipboardText(text, sourcePkg = "")
     }
@@ -196,13 +184,74 @@ class SyncForegroundService : Service(), SyncEventSink {
             runCatching {
                 syncEngine.sendText(text = text, originApp = origin, route = "clipboard")
             }.onFailure {
-                Log.w(TAG, "Auto clipboard sync failed: ${it.message}")
+                Log.w(TAG, "Auto clipboard text sync failed: ${it.message}")
+            }
+        }
+    }
+
+    private fun handleCapturedClipboardImage(
+        bytes: ByteArray,
+        mime: String,
+        filename: String,
+        sourcePkg: String,
+    ) {
+        val state = app.identityStore.current
+        if (!state.isVaultJoined || !state.autoSyncClipboard) return
+        if (bytes.isEmpty() || bytes.size > MAX_CLIP_IMAGE_BYTES) return
+        if (sourcePkg.equals(packageName, ignoreCase = true)) return
+        if (PrivacyFilter.isPackageBlacklisted(sourcePkg, state.blacklistPackages)) {
+            Log.i(TAG, "Filtered clipboard image from blacklisted app $sourcePkg")
+            return
+        }
+        val hash = SnapBeamCrypto.sha256Hex(bytes)
+        if (isClipboardHashSuppressed(hash)) return
+        suppressClipboardHash(hash)
+        val normalizedMime = if (mime.startsWith("image/", ignoreCase = true)) mime else "image/png"
+        val ext = ClipboardImageCache.extensionForMimeOrBytes(normalizedMime, bytes)
+        val safeName = filename.ifBlank { "clipboard.$ext" }
+        val origin = sourcePkg.ifBlank { packageName }
+        serviceScope.launch(Dispatchers.IO) {
+            runCatching {
+                syncEngine.sendImage(
+                    imageBytes = bytes,
+                    mime = normalizedMime,
+                    filename = safeName,
+                    originApp = origin,
+                    route = "clipboard",
+                )
+            }.onFailure {
+                Log.w(TAG, "Auto clipboard image sync failed: ${it.message}")
             }
         }
     }
 
     private fun pushCurrentClipboardExplicit() {
         val clip = runCatching { clipboardManager.primaryClip }.getOrNull() ?: return
+        if (PrivacyFilter.isClipboardSensitive(clip)) return
+
+        val imageMeta = extractClipboardImageUri(clip)
+        if (imageMeta != null) {
+            val (uri, mime) = imageMeta
+            serviceScope.launch(Dispatchers.IO) {
+                val bytes = readUriBytesBounded(uri) ?: return@launch
+                val hash = SnapBeamCrypto.sha256Hex(bytes)
+                suppressClipboardHash(hash)
+                val ext = ClipboardImageCache.extensionForMimeOrBytes(mime, bytes)
+                runCatching {
+                    syncEngine.sendImage(
+                        imageBytes = bytes,
+                        mime = mime,
+                        filename = "clipboard.$ext",
+                        originApp = packageName,
+                        route = "clipboard",
+                    )
+                }.onFailure {
+                    Log.w(TAG, "Explicit clipboard image push failed: ${it.message}")
+                }
+            }
+            return
+        }
+
         val text = PrivacyFilter.extractPlainText(clip) ?: return
         val hash = SnapBeamCrypto.sha256Hex(text.toByteArray(StandardCharsets.UTF_8))
         suppressClipboardHash(hash)
@@ -211,13 +260,52 @@ class SyncForegroundService : Service(), SyncEventSink {
         }
     }
 
+    private fun extractClipboardImageUri(clip: ClipData): Pair<Uri, String>? {
+        if (clip.itemCount <= 0) return null
+        val uri = clip.getItemAt(0).uri ?: return null
+        val desc = clip.description
+        for (i in 0 until desc.mimeTypeCount) {
+            val mt = desc.getMimeType(i)
+            if (mt.startsWith("image/", ignoreCase = true)) {
+                return uri to mt
+            }
+        }
+        val resolved = runCatching { contentResolver.getType(uri) }.getOrNull()
+        if (resolved != null && resolved.startsWith("image/", ignoreCase = true)) {
+            return uri to resolved
+        }
+        return null
+    }
+
+    private fun readUriBytesBounded(uri: Uri): ByteArray? {
+        return runCatching {
+            contentResolver.openInputStream(uri)?.use { input ->
+                val baos = ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > MAX_CLIP_IMAGE_BYTES) return@runCatching null
+                    baos.write(buf, 0, n)
+                }
+                val bytes = baos.toByteArray()
+                bytes.takeIf { it.isNotEmpty() }
+            }
+        }.onFailure {
+            Log.w(TAG, "Failed reading clipboard image URI $uri: ${it.message}")
+        }.getOrNull()
+    }
+
     // --- SyncEventSink ---
 
     override fun onRemoteTextReceived(item: SyncHistoryItem, text: String) {
+        if (!app.identityStore.current.autoSyncClipboard) return
         val hash = SnapBeamCrypto.sha256Hex(text.toByteArray(StandardCharsets.UTF_8))
         suppressClipboardHash(hash)
         serviceScope.launch {
-            val copied = runCatching {
+            runCatching {
                 val clip = ClipData.newPlainText("SnapBeam", text)
                 if (item.burnAfterRead) {
                     clip.description.extras = PersistableBundle().apply {
@@ -225,18 +313,8 @@ class SyncForegroundService : Service(), SyncEventSink {
                     }
                 }
                 clipboardManager.setPrimaryClip(clip)
-                true
             }.onFailure {
                 Log.w(TAG, "Failed writing remote text to clipboard: ${it.message}")
-            }.getOrDefault(false)
-
-            if (!copied) {
-                val preview = if (item.burnAfterRead) "阅后即焚文本（已自动清除云端）" else text.take(64)
-                postAlertNotification(
-                    id = ALERTS_CLIP_BASE_ID + (item.itemId.hashCode() and 0x0FFF),
-                    title = "来自 ${item.senderName} 的剪贴板",
-                    body = preview,
-                )
             }
         }
     }
@@ -246,132 +324,29 @@ class SyncForegroundService : Service(), SyncEventSink {
     }
 
     override fun onRemoteImageReceived(item: SyncHistoryItem, imageUri: Uri?) {
-        val contentIntent = if (imageUri != null) {
-            Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(imageUri, "image/*")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (!app.identityStore.current.autoSyncClipboard) return
+        if (imageUri == null) return
+        suppressClipboardHash(item.contentSha256)
+        serviceScope.launch {
+            runCatching {
+                val clip = ClipData.newUri(contentResolver, "SnapBeam", imageUri)
+                if (item.burnAfterRead) {
+                    clip.description.extras = PersistableBundle().apply {
+                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                    }
+                }
+                clipboardManager.setPrimaryClip(clip)
+            }.onFailure {
+                Log.w(TAG, "Failed writing remote image to clipboard: ${it.message}")
             }
-        } else {
-            openMainIntent(0)
         }
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            item.itemId.hashCode(),
-            contentIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        postAlertNotification(
-            id = ALERTS_IMAGE_BASE_ID + (item.itemId.hashCode() and 0x0FFF),
-            title = "收到来自 ${item.senderName} 的图片",
-            body = if (item.burnAfterRead) "已保存至相册 Pictures/SnapBeam（已从云端焚毁）" else "已保存至相册 Pictures/SnapBeam",
-            tapIntent = pendingIntent,
-        )
     }
 
-    override fun onDevicePendingNotification(deviceName: String, sasCode: String) {
-        val grouped = SnapBeamCrypto.formatSasGrouped(sasCode)
-        postAlertNotification(
-            id = ALERTS_PENDING_DEVICE_ID,
-            title = "新设备请求加入 Vault",
-            body = "$deviceName · 安全核验码 $grouped，点击进入审批",
-            tapIntent = PendingIntent.getActivity(
-                this,
-                ALERTS_PENDING_DEVICE_ID,
-                openMainIntent(1),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            ),
-        )
-    }
+    override fun onDevicePendingNotification(deviceName: String, sasCode: String) = Unit
 
-    override fun onVaultRevoked() {
-        postAlertNotification(
-            id = ALERTS_REVOKED_ID,
-            title = "SnapBeam 设备权限已吊销",
-            body = "此设备已退出加密空间，无法继续同步。",
-        )
-    }
+    override fun onVaultRevoked() = Unit
 
-    private fun postScreenshotFallbackNotification(capture: ScreenshotCapture) {
-        val captureId = capture.contentSha256.take(16)
-        pendingScreenshots[captureId] = capture
-        val notifId = ALERTS_SCREENSHOT_BASE_ID + (captureId.hashCode() and 0x0FFF)
-
-        val pushIntent = PendingIntent.getService(
-            this,
-            notifId * 10 + 1,
-            Intent(this, SyncForegroundService::class.java).apply {
-                action = ACTION_PUSH_PENDING_SCREENSHOT
-                putExtra(EXTRA_CAPTURE_ID, captureId)
-                putExtra(EXTRA_BURN_AFTER_READ, false)
-                putExtra(EXTRA_NOTIFICATION_ID, notifId)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val burnIntent = PendingIntent.getService(
-            this,
-            notifId * 10 + 2,
-            Intent(this, SyncForegroundService::class.java).apply {
-                action = ACTION_PUSH_PENDING_SCREENSHOT
-                putExtra(EXTRA_CAPTURE_ID, captureId)
-                putExtra(EXTRA_BURN_AFTER_READ, true)
-                putExtra(EXTRA_NOTIFICATION_ID, notifId)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val dismissIntent = PendingIntent.getService(
-            this,
-            notifId * 10 + 3,
-            Intent(this, SyncForegroundService::class.java).apply {
-                action = ACTION_DISMISS_PENDING_SCREENSHOT
-                putExtra(EXTRA_CAPTURE_ID, captureId)
-                putExtra(EXTRA_NOTIFICATION_ID, notifId)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        val notif = NotificationCompat.Builder(this, CHANNEL_ALERTS)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("检测到新截图，是否加密同步？")
-            .setContentText(capture.displayName)
-            .setAutoCancel(true)
-            .setTimeoutAfter(15_000L)
-            .setContentIntent(pushIntent)
-            .addAction(0, "推 Mac", pushIntent)
-            .addAction(0, "焚毁推", burnIntent)
-            .addAction(0, "忽略", dismissIntent)
-            .build()
-        notificationManager.notify(notifId, notif)
-    }
-
-    private fun postAlertNotification(
-        id: Int,
-        title: String,
-        body: String,
-        tapIntent: PendingIntent? = null,
-    ) {
-        val intent = tapIntent ?: PendingIntent.getActivity(
-            this,
-            id,
-            openMainIntent(0),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val notif = NotificationCompat.Builder(this, CHANNEL_ALERTS)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setAutoCancel(true)
-            .setContentIntent(intent)
-            .build()
-        notificationManager.notify(id, notif)
-    }
-
-    private fun buildOngoingNotification(state: ConnectionState): Notification {
-        val cur = app.identityStore.current
-        val subtitle = when {
-            !cur.isVaultJoined && !cur.isPendingApproval -> "未加入 Vault · 点击完成配对"
-            cur.isPendingApproval -> "等待审批 · 核验码 ${SnapBeamCrypto.formatSasGrouped(cur.pendingSasCode)}"
-            else -> "${state.label} · Epoch ${cur.currentEpoch} · ${cur.captureMode.label}"
-        }
+    private fun buildOngoingNotification(): Notification {
         val openPending = PendingIntent.getActivity(
             this,
             0,
@@ -380,10 +355,10 @@ class SyncForegroundService : Service(), SyncEventSink {
         )
         return NotificationCompat.Builder(this, CHANNEL_SYNC)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("SnapBeam E2EE")
-            .setContentText(subtitle)
+            .setContentTitle("SnapBeam")
             .setOngoing(true)
             .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
             .setContentIntent(openPending)
             .build()
     }
@@ -408,41 +383,30 @@ class SyncForegroundService : Service(), SyncEventSink {
     }
 
     private fun createNotificationChannels() {
+        runCatching { notificationManager.deleteNotificationChannel(LEGACY_CHANNEL_ALERTS) }
         val syncChannel = NotificationChannel(
             CHANNEL_SYNC,
             getString(R.string.sync_channel_name),
-            NotificationManager.IMPORTANCE_LOW,
+            NotificationManager.IMPORTANCE_MIN,
         ).apply {
             setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
+            enableLights(false)
         }
-        val alertsChannel = NotificationChannel(
-            CHANNEL_ALERTS,
-            getString(R.string.alerts_channel_name),
-            NotificationManager.IMPORTANCE_DEFAULT,
-        )
         notificationManager.createNotificationChannel(syncChannel)
-        notificationManager.createNotificationChannel(alertsChannel)
     }
 
     companion object {
         private const val TAG = "SyncForegroundService"
         private const val CHANNEL_SYNC = "snapbeam_sync"
-        private const val CHANNEL_ALERTS = "snapbeam_alerts"
+        private const val LEGACY_CHANNEL_ALERTS = "snapbeam_alerts"
         private const val ONGOING_NOTIFICATION_ID = 1001
-        private const val ALERTS_PENDING_DEVICE_ID = 2001
-        private const val ALERTS_REVOKED_ID = 2002
-        private const val ALERTS_CLIP_BASE_ID = 3000
-        private const val ALERTS_IMAGE_BASE_ID = 4000
-        private const val ALERTS_SCREENSHOT_BASE_ID = 5000
         private const val ANTI_LOOP_WINDOW_MS = 10_000L
+        private const val MAX_CLIP_IMAGE_BYTES = 20 * 1024 * 1024
 
         const val ACTION_REFRESH_OBSERVERS = "dev.finall.snapbeam.action.REFRESH_OBSERVERS"
-        const val ACTION_PUSH_PENDING_SCREENSHOT = "dev.finall.snapbeam.action.PUSH_PENDING_SCREENSHOT"
-        const val ACTION_DISMISS_PENDING_SCREENSHOT = "dev.finall.snapbeam.action.DISMISS_PENDING_SCREENSHOT"
         const val ACTION_PUSH_CURRENT_CLIPBOARD = "dev.finall.snapbeam.action.PUSH_CURRENT_CLIPBOARD"
-        const val EXTRA_CAPTURE_ID = "capture_id"
-        const val EXTRA_BURN_AFTER_READ = "burn_after_read"
-        const val EXTRA_NOTIFICATION_ID = "notification_id"
 
         fun start(context: Context, action: String? = null) {
             val intent = Intent(context, SyncForegroundService::class.java)

@@ -1,7 +1,7 @@
 package dev.finall.snapbeam.capture
 
 import android.content.ClipData
-import android.content.ClipDescription
+import android.net.Uri
 import android.os.Binder
 import android.os.IBinder
 import android.os.IInterface
@@ -12,15 +12,19 @@ import org.json.JSONObject
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
+import java.net.URLConnection
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
  * Standalone binder daemon executed via `su 2000` (`com.android.shell`) with `READ_CLIPBOARD_IN_BACKGROUND`.
- * Subscribes to system `IClipboard` and emits newline-delimited JSON events to stdout.
+ * Subscribes to system `IClipboard` and emits newline-delimited JSON events (`clip` / `image_uri`) to stdout.
  */
 object RootClipboardDaemon {
 
@@ -31,9 +35,18 @@ object RootClipboardDaemon {
     @Volatile
     private var lastClipSha256: String = ""
 
+    @Volatile
+    private var ignorePkg: String = ""
+
+    private val workerExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "SnapBeamClipWorker").apply { isDaemon = true }
+    }
+
     @JvmStatic
     fun main(args: Array<String>) {
         val onceMode = args.contains("--once")
+        ignorePkg = parseFlagValue(args, "--ignore-pkg").orEmpty()
+
         if (!onceMode) {
             startParentStdinWatchdog()
         }
@@ -64,8 +77,14 @@ object RootClipboardDaemon {
         }
 
         val registered = registerPrimaryClipListener(clipboardService) {
-            val (clip, sourcePkg) = fetchPrimaryClipAndSource(clipboardService)
-            handleClipSnapshot(clip, sourcePkg, emitSkipAlways = false)
+            workerExecutor.execute {
+                runCatching {
+                    val (clip, sourcePkg) = fetchPrimaryClipAndSource(clipboardService)
+                    handleClipSnapshot(clip, sourcePkg, emitSkipAlways = false)
+                }.onFailure { err ->
+                    emitError("clip worker failed: ${err.javaClass.simpleName}: ${err.message}")
+                }
+            }
         }
 
         if (!registered) {
@@ -86,9 +105,16 @@ object RootClipboardDaemon {
             },
         )
 
-        // Emit initial snapshot if present? Skip to avoid re-syncing stale clipboard on service start.
         val keepAlive = CountDownLatch(1)
         keepAlive.await()
+    }
+
+    private fun parseFlagValue(args: Array<String>, flag: String): String? {
+        val idx = args.indexOf(flag)
+        if (idx >= 0 && idx + 1 < args.size) {
+            return args[idx + 1].trim().takeIf { it.isNotEmpty() }
+        }
+        return null
     }
 
     private fun startParentStdinWatchdog() {
@@ -268,7 +294,48 @@ object RootClipboardDaemon {
             return
         }
 
-        val text = clip.getItemAt(0).text?.toString()
+        if (!emitSkipAlways && ignorePkg.isNotEmpty() && sourcePkg.equals(ignorePkg, ignoreCase = true)) {
+            return
+        }
+
+        val firstItem = clip.getItemAt(0)
+        val uri = firstItem.uri
+        if (uri != null) {
+            if (!emitSkipAlways && ignorePkg.isNotEmpty() &&
+                uri.authority.equals("$ignorePkg.fileprovider", ignoreCase = true)
+            ) {
+                return
+            }
+
+            val desc = clip.description
+            val clipImageMime = (0 until desc.mimeTypeCount)
+                .map { desc.getMimeType(it) }
+                .firstOrNull { it.startsWith("image/", ignoreCase = true) }
+
+            val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+            val textEmpty = firstItem.text.isNullOrBlank()
+            val isContentOrFile = scheme == "content" || scheme == "file"
+            val resolvedMime = if (clipImageMime == null && textEmpty && isContentOrFile) {
+                resolveUriMime(uri)
+            } else {
+                null
+            }
+
+            if (clipImageMime != null || resolvedMime != null || (textEmpty && isContentOrFile)) {
+                lastClipSha256 = ""
+                emitJson(
+                    JSONObject().apply {
+                        put("type", "image_uri")
+                        put("uri", uri.toString())
+                        put("mime", (clipImageMime ?: resolvedMime).orEmpty())
+                        put("source_pkg", sourcePkg)
+                    },
+                )
+                return
+            }
+        }
+
+        val text = firstItem.text?.toString()
         if (text.isNullOrBlank()) {
             if (emitSkipAlways) emitSkip("non_text", sourcePkg)
             return
@@ -295,6 +362,29 @@ object RootClipboardDaemon {
                 put("sha256", sha)
             },
         )
+    }
+
+    private fun resolveUriMime(uri: Uri): String? {
+        val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+        if (scheme == "file") {
+            return uri.path?.let { URLConnection.guessContentTypeFromName(it) }
+                ?.takeIf { it.startsWith("image/", ignoreCase = true) }
+        }
+        if (scheme != "content") return null
+        return runCatching {
+            val proc = ProcessBuilder("/system/bin/content", "gettype", "--user", "0", "--uri", uri.toString())
+                .redirectErrorStream(true)
+                .start()
+            val finished = proc.waitFor(4, TimeUnit.SECONDS)
+            if (!finished) {
+                proc.destroyForcibly()
+                return@runCatching null
+            }
+            if (proc.exitValue() != 0) return@runCatching null
+            val raw = proc.inputStream.bufferedReader(StandardCharsets.UTF_8).readText().trim()
+            val clean = raw.removePrefix("Result:").trim()
+            clean.takeIf { it.startsWith("image/", ignoreCase = true) }
+        }.getOrNull()
     }
 
     private fun emitSkip(reason: String, sourcePkg: String) {
