@@ -8,6 +8,7 @@ import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.widget.Toast
@@ -85,6 +86,7 @@ class MainActivity : ComponentActivity() {
             overlayGranted = false,
         ),
     )
+    private val batteryOptimizationIgnored = mutableStateOf(false)
     private val dialogNotice = mutableStateOf<String?>(null)
     private val burnAfterReadFlag = mutableStateOf(false)
     private val selectedTabState = mutableIntStateOf(0)
@@ -144,6 +146,7 @@ class MainActivity : ComponentActivity() {
             val devices by app.syncEngine.activeDevices.collectAsState()
 
             val perms by permissionState
+            val batteryIgnored by batteryOptimizationIgnored
             var modalNotice by dialogNotice
             var burnAfterRead by burnAfterReadFlag
             var selectedTab by selectedTabState
@@ -391,7 +394,12 @@ class MainActivity : ComponentActivity() {
                             2 -> SettingsTab(
                                 state = state,
                                 suAvailable = suAvailable,
+                                batteryOptimizationIgnored = batteryIgnored,
                                 healthStatus = healthStatus,
+                                onRequestIgnoreBatteryOptimization = {
+                                    requestIgnoreBatteryOptimization()
+                                },
+                                onOpenAppSettings = { openAppSettings() },
                                 onSaveServerUrl = { url ->
                                     val clean = url.trim().trimEnd('/')
                                     if (clean.isNotEmpty()) {
@@ -534,6 +542,33 @@ class MainActivity : ComponentActivity() {
             mediaGranted = media,
             overlayGranted = overlay,
         )
+        val powerManager = getSystemService(PowerManager::class.java)
+        batteryOptimizationIgnored.value =
+            powerManager?.isIgnoringBatteryOptimizations(packageName) == true
+    }
+
+    private fun requestIgnoreBatteryOptimization() {
+        val packageUri = Uri.parse("package:$packageName")
+        val powerManager = getSystemService(PowerManager::class.java)
+        val intent = if (powerManager?.isIgnoringBatteryOptimizations(packageName) == true) {
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        } else {
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri)
+        }
+        runCatching { startActivity(intent) }.onFailure {
+            openAppSettings()
+        }
+    }
+
+    private fun openAppSettings() {
+        runCatching {
+            startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName"),
+                ),
+            )
+        }
     }
 
     private fun pushClipboardFromUi(burnAfterRead: Boolean) {

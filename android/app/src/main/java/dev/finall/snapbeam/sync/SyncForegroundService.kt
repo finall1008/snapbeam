@@ -13,7 +13,9 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PersistableBundle
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -103,10 +105,34 @@ class SyncForegroundService : Service(), SyncEventSink {
         if (syncEngine.eventSink === this) {
             syncEngine.eventSink = null
         }
+        syncEngine.stopRealtimeSync()
         app.attachService(null)
         capsuleManager.dismissImmediate()
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (!app.identityStore.current.isVaultJoined) return
+        runCatching {
+            start(applicationContext, ACTION_REFRESH_OBSERVERS)
+        }.onFailure {
+            Log.w(TAG, "Failed restarting service after task removal: ${it.message}")
+        }
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground service timeout (type=$fgsType); restarting sync service")
+        stopSelf(startId)
+        if (!app.identityStore.current.isVaultJoined) return
+        Handler(Looper.getMainLooper()).postDelayed({
+            runCatching {
+                start(applicationContext, ACTION_REFRESH_OBSERVERS)
+            }.onFailure {
+                Log.w(TAG, "Failed restarting service after timeout: ${it.message}")
+            }
+        }, 1_000L)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -371,14 +397,22 @@ class SyncForegroundService : Service(), SyncEventSink {
     }
 
     private fun startForegroundCompat(notification: Notification) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                ONGOING_NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
-        } else {
-            startForeground(ONGOING_NOTIFICATION_ID, notification)
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+                startForeground(
+                    ONGOING_NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                startForeground(
+                    ONGOING_NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                )
+            }
+            else -> startForeground(ONGOING_NOTIFICATION_ID, notification)
         }
     }
 

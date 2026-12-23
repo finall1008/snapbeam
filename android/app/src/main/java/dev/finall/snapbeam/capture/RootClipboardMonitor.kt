@@ -53,7 +53,7 @@ class RootClipboardMonitor(
         loopJob = scope.launch {
             var failures = 0
             var backoffMs = INITIAL_BACKOFF_MS
-            while (isActive && failures < MAX_FAILURES) {
+            while (isActive) {
                 val apkPath = context.applicationInfo.sourceDir
                 if (apkPath.isNullOrBlank()) {
                     Log.w(TAG, "Missing application sourceDir; cannot start RootClipboardDaemon")
@@ -75,11 +75,14 @@ class RootClipboardMonitor(
                     failures++
                     Log.w(TAG, "RootClipboardDaemon exited (code=$exitCode, attempt=$failures/$MAX_FAILURES)")
                     if (failures >= MAX_FAILURES) {
-                        Log.w(TAG, "Disabling RootClipboardDaemon after repeated early exits")
-                        break
+                        Log.w(TAG, "RootClipboardDaemon repeatedly exited early; retrying in ${MAX_BACKOFF_MS}ms")
+                        delay(MAX_BACKOFF_MS)
+                        failures = 0
+                        backoffMs = INITIAL_BACKOFF_MS
+                    } else {
+                        delay(backoffMs)
+                        backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
                     }
-                    delay(backoffMs)
-                    backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
                 }
             }
         }
@@ -285,7 +288,7 @@ class RootClipboardMonitor(
     companion object {
         private const val TAG = "RootClipboardMonitor"
         private const val INITIAL_BACKOFF_MS = 2_000L
-        private const val MAX_BACKOFF_MS = 15_000L
+        private const val MAX_BACKOFF_MS = 30_000L
         private const val STABLE_SESSION_MS = 30_000L
         private const val MAX_FAILURES = 3
         private const val SU_READ_TIMEOUT_SECONDS = 10L

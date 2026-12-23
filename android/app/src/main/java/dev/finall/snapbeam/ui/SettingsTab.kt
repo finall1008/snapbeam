@@ -42,7 +42,10 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 fun SettingsTab(
     state: IdentityState,
     suAvailable: Boolean,
+    batteryOptimizationIgnored: Boolean,
     healthStatus: String?,
+    onRequestIgnoreBatteryOptimization: () -> Unit,
+    onOpenAppSettings: () -> Unit,
     onSaveServerUrl: (String) -> Unit,
     onTestHealth: (String) -> Unit,
     onSelectCaptureMode: (CaptureMode) -> Unit,
@@ -97,6 +100,26 @@ fun SettingsTab(
                     title = "测试连通性",
                     summary = healthStatus ?: "检测 ${state.serverUrl}/healthz 健康状态",
                     onClick = { onTestHealth(state.serverUrl) },
+                )
+            }
+        }
+
+        item {
+            SmallTitle(text = "后台保活")
+            Card(modifier = Modifier.fillMaxWidth()) {
+                ArrowPreference(
+                    title = "忽略电池优化",
+                    summary = if (batteryOptimizationIgnored) {
+                        "已设为不受电池优化限制，息屏后仍保持加密通道在线"
+                    } else {
+                        "未开启：系统可能在息屏或后台时冻结网络并回收服务，点击设为无限制"
+                    },
+                    onClick = onRequestIgnoreBatteryOptimization,
+                )
+                ArrowPreference(
+                    title = "系统自启动与后台锁定",
+                    summary = "在应用信息中开启自启动、省电策略设为无限制并锁定后台",
+                    onClick = onOpenAppSettings,
                 )
             }
         }
