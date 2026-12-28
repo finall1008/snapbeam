@@ -20,6 +20,72 @@ public enum ClipboardContent: Equatable, Sendable {
 }
 
 @MainActor
+public protocol PasteboardClient: AnyObject {
+    var changeCount: Int { get }
+    var allTypeNames: [String] { get }
+    func string(forType dataType: NSPasteboard.PasteboardType) -> String?
+    func data(forType dataType: NSPasteboard.PasteboardType) -> Data?
+    func clearContents()
+    func setString(_ string: String, forType dataType: NSPasteboard.PasteboardType)
+    func setData(_ data: Data, forType dataType: NSPasteboard.PasteboardType)
+    func writeRepresentations(_ representations: [(NSPasteboard.PasteboardType, Data)])
+}
+
+@MainActor
+public final class SystemPasteboardClient: PasteboardClient {
+    public let pasteboard: NSPasteboard
+
+    public init(pasteboard: NSPasteboard = .general) {
+        self.pasteboard = pasteboard
+    }
+
+    public var changeCount: Int {
+        pasteboard.changeCount
+    }
+
+    public var allTypeNames: [String] {
+        var names: [String] = []
+        if let topTypes = pasteboard.types {
+            names.append(contentsOf: topTypes.map(\.rawValue))
+        }
+        if let items = pasteboard.pasteboardItems {
+            for item in items {
+                names.append(contentsOf: item.types.map(\.rawValue))
+            }
+        }
+        return names
+    }
+
+    public func string(forType dataType: NSPasteboard.PasteboardType) -> String? {
+        pasteboard.string(forType: dataType)
+    }
+
+    public func data(forType dataType: NSPasteboard.PasteboardType) -> Data? {
+        pasteboard.data(forType: dataType)
+    }
+
+    public func clearContents() {
+        pasteboard.clearContents()
+    }
+
+    public func setString(_ string: String, forType dataType: NSPasteboard.PasteboardType) {
+        pasteboard.setString(string, forType: dataType)
+    }
+
+    public func setData(_ data: Data, forType dataType: NSPasteboard.PasteboardType) {
+        pasteboard.setData(data, forType: dataType)
+    }
+
+    public func writeRepresentations(_ representations: [(NSPasteboard.PasteboardType, Data)]) {
+        let pbItem = NSPasteboardItem()
+        for (type, data) in representations {
+            pbItem.setData(data, forType: type)
+        }
+        pasteboard.writeObjects([pbItem])
+    }
+}
+
+@MainActor
 public final class ClipboardMonitor: ObservableObject {
     public static let sensitiveMarkerTypes: Set<String> = [
         "org.nspasteboard.ConcealedType",
@@ -28,7 +94,7 @@ public final class ClipboardMonitor: ObservableObject {
         "com.agilebits.onepassword"
     ]
 
-    public let pasteboard: NSPasteboard
+    public let pasteboard: any PasteboardClient
     public let pollInterval: TimeInterval
     public let suppressionTTL: TimeInterval
 
@@ -41,7 +107,7 @@ public final class ClipboardMonitor: ObservableObject {
     private var suppressedHashes: [String: Date] = [:]
 
     public init(
-        pasteboard: NSPasteboard = .general,
+        pasteboard: any PasteboardClient,
         pollInterval: TimeInterval = 0.5,
         suppressionTTL: TimeInterval = 10.0
     ) {
@@ -49,6 +115,18 @@ public final class ClipboardMonitor: ObservableObject {
         self.pollInterval = pollInterval
         self.suppressionTTL = suppressionTTL
         self.lastChangeCount = pasteboard.changeCount
+    }
+
+    public convenience init(
+        pasteboard: NSPasteboard = .general,
+        pollInterval: TimeInterval = 0.5,
+        suppressionTTL: TimeInterval = 10.0
+    ) {
+        self.init(
+            pasteboard: SystemPasteboardClient(pasteboard: pasteboard),
+            pollInterval: pollInterval,
+            suppressionTTL: suppressionTTL
+        )
     }
 
     deinit {
@@ -139,18 +217,15 @@ public final class ClipboardMonitor: ObservableObject {
         }
 
         pasteboard.clearContents()
-        let pbItem = NSPasteboardItem()
-        var wroteAny = false
+        var representations: [(NSPasteboard.PasteboardType, Data)] = []
         if let pngData = reps.png {
-            pbItem.setData(pngData, forType: .png)
-            wroteAny = true
+            representations.append((.png, pngData))
         }
         if let tiffData = reps.tiff {
-            pbItem.setData(tiffData, forType: .tiff)
-            wroteAny = true
+            representations.append((.tiff, tiffData))
         }
-        if wroteAny {
-            pasteboard.writeObjects([pbItem])
+        if !representations.isEmpty {
+            pasteboard.writeRepresentations(representations)
         } else {
             pasteboard.setData(data, forType: mime.lowercased().contains("tiff") ? .tiff : .png)
         }
@@ -191,16 +266,7 @@ public final class ClipboardMonitor: ObservableObject {
     }
 
     public func hasSensitiveMarker() -> Bool {
-        var allTypeNames: [String] = []
-        if let topTypes = pasteboard.types {
-            allTypeNames.append(contentsOf: topTypes.map(\.rawValue))
-        }
-        if let items = pasteboard.pasteboardItems {
-            for item in items {
-                allTypeNames.append(contentsOf: item.types.map(\.rawValue))
-            }
-        }
-        for raw in allTypeNames {
+        for raw in pasteboard.allTypeNames {
             if Self.sensitiveMarkerTypes.contains(raw) || raw.hasPrefix("com.agilebits.onepassword") {
                 return true
             }

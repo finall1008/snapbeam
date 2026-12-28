@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MACOS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 SNAPBEAM_VERSION="${SNAPBEAM_VERSION:-0.1.6}"
 SNAPBEAM_BUILD="${SNAPBEAM_BUILD:-1}"
+SNAPBEAM_SKIP_CODESIGN="${SNAPBEAM_SKIP_CODESIGN:-0}"
 
 cd "${MACOS_DIR}"
 
@@ -68,7 +69,7 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
 </plist>
 PLIST
 
-if command -v codesign >/dev/null 2>&1; then
+if [[ "${SNAPBEAM_SKIP_CODESIGN}" != "1" ]] && command -v codesign >/dev/null 2>&1; then
     codesign --force --deep --sign - "${APP_DIR}"
 fi
 

@@ -143,35 +143,61 @@ jobs:
 
   macos:
     needs: meta
-    runs-on: macos-15
-    timeout-minutes: 25
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
-      - name: Test & build macOS app bundle
-        working-directory: macos
-        env:
-          SNAPBEAM_VERSION: ${{ needs.meta.outputs.version }}
-        run: |
-          set -euo pipefail
-          swift test
-          bash scripts/build_app.sh
-      - name: Package macOS release zip
+      - name: Test & build macOS app bundle on ARM64 Linux (iDroid)
+        id: xcode
+        uses: owngoal-dev/xcodebuild-linux-action-arm64@v1
+        with:
+          enable-network: "false"
+          prepare-swiftpm: "false"
+          toolchain-extras-asset: ""
+          timeout: "600"
+          command: cd /work/workspace/macos && swift test && SNAPBEAM_VERSION='${{ needs.meta.outputs.version }}' SNAPBEAM_SKIP_CODESIGN=1 bash scripts/build_app.sh
+      - name: Setup Linux macOS signing & packaging tools
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/setup@v1
+        with:
+          skip-sdk: "true"
+      - name: Sign, verify & package macOS app bundle
+        id: package_macos
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/package@v1
+        with:
+          app-name: SnapBeam
+          bundle-id: dev.finall.snapbeam
+          version: ${{ needs.meta.outputs.version }}
+          app-bundle: macos/build/SnapBeam.app
+          codesign-identity: adhoc
+          build-dmg: "false"
+          archive-format: zip
+          verify: "true"
+          out-dir: dist-macos
+      - name: Stage macOS release zip & checksum
         env:
           VERSION: ${{ needs.meta.outputs.version }}
+          ARCHIVE_PATH: ${{ steps.package_macos.outputs.archive-paths }}
         run: |
           set -euo pipefail
+          test -f "$ARCHIVE_PATH"
           mkdir -p dist
-          ditto -c -k --sequesterRsrc --keepParent macos/build/SnapBeam.app "dist/SnapBeam-${VERSION}-macos-arm64.zip"
-          (cd dist && shasum -a 256 "SnapBeam-${VERSION}-macos-arm64.zip" > "SnapBeam-${VERSION}-macos-arm64.zip.sha256")
+          cp "$ARCHIVE_PATH" "dist/SnapBeam-${VERSION}-macos-arm64.zip"
+          (cd dist && sha256sum "SnapBeam-${VERSION}-macos-arm64.zip" > "SnapBeam-${VERSION}-macos-arm64.zip.sha256")
       - name: Upload macOS release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: dist-macos
           path: dist/*
+      - name: Unmount guest workspace
+        if: always() && steps.xcode.outputs.cleanup != ''
+        env:
+          CLEANUP: ${{ steps.xcode.outputs.cleanup }}
+        run: bash "$CLEANUP"
 
   publish:
     needs: [meta, server, android, macos]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

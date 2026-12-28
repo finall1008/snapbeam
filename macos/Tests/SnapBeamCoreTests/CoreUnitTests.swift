@@ -207,8 +207,7 @@ final class CoreUnitTests: XCTestCase {
 
     @MainActor
     func testClipboardMonitorSensitiveMarkersAndDeduplication() {
-        let pb = NSPasteboard.withUniqueName()
-        defer { pb.releaseGlobally() }
+        let pb = InMemoryPasteboard()
 
         let monitor = ClipboardMonitor(pasteboard: pb, pollInterval: 0.5, suppressionTTL: 10.0)
         var observed: [ClipboardContent] = []
@@ -351,8 +350,7 @@ final class CoreUnitTests: XCTestCase {
 
     @MainActor
     func testWriteJPEGImageConvertsToPNGWithoutEchoLoop() {
-        let pb = NSPasteboard.withUniqueName()
-        defer { pb.releaseGlobally() }
+        let pb = InMemoryPasteboard()
 
         let monitor = ClipboardMonitor(pasteboard: pb, pollInterval: 0.5, suppressionTTL: 10.0)
         var observed: [ClipboardContent] = []
@@ -391,9 +389,8 @@ final class CoreUnitTests: XCTestCase {
     func testSyncEngineWritesIncomingInboxImageToClipboard() async throws {
         let dirA = try makeTempDir()
         let dirB = try makeTempDir()
-        let pbB = NSPasteboard.withUniqueName()
+        let pbB = InMemoryPasteboard()
         defer {
-            pbB.releaseGlobally()
             try? FileManager.default.removeItem(at: dirA)
             try? FileManager.default.removeItem(at: dirB)
         }
@@ -443,6 +440,58 @@ final class CoreUnitTests: XCTestCase {
             XCTAssertTrue(data.starts(with: [0x89, 0x50, 0x4E, 0x47]))
         } else {
             XCTFail("Expected incoming inbox image to be written to Mac clipboard")
+        }
+    }
+}
+
+@MainActor
+private final class InMemoryPasteboard: PasteboardClient {
+    private(set) var changeCount: Int = 0
+    private var strings: [NSPasteboard.PasteboardType: String] = [:]
+    private var blobs: [NSPasteboard.PasteboardType: Data] = [:]
+
+    var allTypeNames: [String] {
+        Array(Set(strings.keys.map(\.rawValue)).union(blobs.keys.map(\.rawValue)))
+    }
+
+    func string(forType dataType: NSPasteboard.PasteboardType) -> String? {
+        if let value = strings[dataType] {
+            return value
+        }
+        if let data = blobs[dataType] {
+            return String(data: data, encoding: .utf8)
+        }
+        return nil
+    }
+
+    func data(forType dataType: NSPasteboard.PasteboardType) -> Data? {
+        if let data = blobs[dataType] {
+            return data
+        }
+        if let value = strings[dataType] {
+            return Data(value.utf8)
+        }
+        return nil
+    }
+
+    func clearContents() {
+        strings.removeAll()
+        blobs.removeAll()
+        changeCount += 1
+    }
+
+    func setString(_ string: String, forType dataType: NSPasteboard.PasteboardType) {
+        strings[dataType] = string
+        blobs[dataType] = Data(string.utf8)
+    }
+
+    func setData(_ data: Data, forType dataType: NSPasteboard.PasteboardType) {
+        blobs[dataType] = data
+    }
+
+    func writeRepresentations(_ representations: [(NSPasteboard.PasteboardType, Data)]) {
+        for (type, data) in representations {
+            blobs[type] = data
         }
     }
 }
