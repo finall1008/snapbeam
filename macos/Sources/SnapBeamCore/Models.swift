@@ -6,6 +6,7 @@ public enum DevicePlatform: String, Codable, CaseIterable, Sendable {
     case macos
     case android
     case linux
+    case windows
     case cli
 }
 

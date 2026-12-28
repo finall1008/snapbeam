@@ -4,39 +4,200 @@ on:
   push:
     tags:
       - "v*"
+      - "server-v*"
+      - "android-v*"
+      - "macos-v*"
+      - "windows-v*"
   workflow_dispatch:
+    inputs:
+      platform:
+        description: "Release target (all, server, android, macos, windows)"
+        type: choice
+        default: all
+        options:
+          - all
+          - server
+          - android
+          - macos
+          - windows
+      version:
+        description: "Optional version override (e.g. 0.1.6; defaults to repo version)"
+        type: string
+        required: false
+        default: ""
+      publish_release:
+        description: "Publish GitHub Release (tag pushes always publish)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref }}-${{ inputs.platform || 'tag' }}
   cancel-in-progress: false
 
 jobs:
   meta:
     runs-on: ubuntu-24.04
     outputs:
+      platform: ${{ steps.ver.outputs.platform }}
       version: ${{ steps.ver.outputs.version }}
       tag: ${{ steps.ver.outputs.tag }}
+      release_name: ${{ steps.ver.outputs.release_name }}
+      make_latest: ${{ steps.ver.outputs.make_latest }}
+      publish_release: ${{ steps.ver.outputs.publish_release }}
+      run_server: ${{ steps.ver.outputs.run_server }}
+      run_android: ${{ steps.ver.outputs.run_android }}
+      run_macos: ${{ steps.ver.outputs.run_macos }}
+      run_windows: ${{ steps.ver.outputs.run_windows }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
-      - name: Resolve release version
+      - name: Resolve release target and version
         id: ver
+        env:
+          INPUT_PLATFORM: ${{ inputs.platform }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH: ${{ inputs.publish_release }}
         run: |
           set -euo pipefail
-          version=$(sed -nE 's/^ *versionName = "([^"]+)".*/\1/p' android/app/build.gradle.kts)
-          test -n "$version" || { echo "Failed to read versionName"; exit 1; }
-          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match versionName $version"
-            exit 1
+
+          android_version=$(sed -nE 's/^ *versionName = "([^"]+)".*/\1/p' android/app/build.gradle.kts)
+          windows_version=$(sed -nE 's/^ *<Version>([^<]+)<\/Version>.*/\1/p' windows/src/SnapBeam.App/SnapBeam.App.csproj)
+
+          platform="all"
+          version=""
+          tag=""
+          publish_release="false"
+
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            publish_release="true"
+            tag="$GITHUB_REF_NAME"
+            case "$GITHUB_REF_NAME" in
+              server-v*)
+                platform="server"
+                version="${GITHUB_REF_NAME#server-v}"
+                ;;
+              android-v*)
+                platform="android"
+                version="${GITHUB_REF_NAME#android-v}"
+                if [ -n "$android_version" ] && [ "$version" != "$android_version" ]; then
+                  echo "Tag $GITHUB_REF_NAME does not match android versionName $android_version"
+                  exit 1
+                fi
+                ;;
+              macos-v*)
+                platform="macos"
+                version="${GITHUB_REF_NAME#macos-v}"
+                ;;
+              windows-v*)
+                platform="windows"
+                version="${GITHUB_REF_NAME#windows-v}"
+                if [ -n "$windows_version" ] && [ "$version" != "$windows_version" ]; then
+                  echo "Tag $GITHUB_REF_NAME does not match Windows <Version> $windows_version"
+                  exit 1
+                fi
+                ;;
+              v*)
+                platform="all"
+                version="${GITHUB_REF_NAME#v}"
+                if [ -n "$android_version" ] && [ "$version" != "$android_version" ]; then
+                  echo "Tag $GITHUB_REF_NAME does not match versionName $android_version"
+                  exit 1
+                fi
+                ;;
+              *)
+                echo "Unsupported tag format: $GITHUB_REF_NAME"
+                exit 1
+                ;;
+            esac
+          else
+            platform="${INPUT_PLATFORM:-all}"
+            if [ "${INPUT_PUBLISH:-false}" = "true" ]; then
+              publish_release="true"
+            fi
+            if [ -n "${INPUT_VERSION:-}" ]; then
+              version="${INPUT_VERSION#v}"
+            elif [ "$platform" = "windows" ] && [ -n "$windows_version" ]; then
+              version="$windows_version"
+            else
+              version="$android_version"
+            fi
+            if [ "$platform" = "all" ]; then
+              tag="v${version}"
+            else
+              tag="${platform}-v${version}"
+            fi
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+          test -n "$version" || { echo "Failed to resolve release version"; exit 1; }
+
+          case "$platform" in
+            all)
+              release_name="SnapBeam v${version}"
+              make_latest="true"
+              run_server="true"
+              run_android="true"
+              run_macos="true"
+              run_windows="true"
+              ;;
+            server)
+              release_name="SnapBeam Server v${version}"
+              make_latest="false"
+              run_server="true"
+              run_android="false"
+              run_macos="false"
+              run_windows="false"
+              ;;
+            android)
+              release_name="SnapBeam Android v${version}"
+              make_latest="false"
+              run_server="false"
+              run_android="true"
+              run_macos="false"
+              run_windows="false"
+              ;;
+            macos)
+              release_name="SnapBeam macOS v${version}"
+              make_latest="false"
+              run_server="false"
+              run_android="false"
+              run_macos="true"
+              run_windows="false"
+              ;;
+            windows)
+              release_name="SnapBeam Windows v${version}"
+              make_latest="false"
+              run_server="false"
+              run_android="false"
+              run_macos="false"
+              run_windows="true"
+              ;;
+            *)
+              echo "Unsupported platform: $platform"
+              exit 1
+              ;;
+          esac
+
+          {
+            echo "platform=$platform"
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "release_name=$release_name"
+            echo "make_latest=$make_latest"
+            echo "publish_release=$publish_release"
+            echo "run_server=$run_server"
+            echo "run_android=$run_android"
+            echo "run_macos=$run_macos"
+            echo "run_windows=$run_windows"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Resolved release: platform=$platform version=$version tag=$tag release_name='$release_name' make_latest=$make_latest publish=$publish_release"
 
   server:
     needs: meta
+    if: needs.meta.outputs.run_server == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -79,6 +240,7 @@ jobs:
 
   android:
     needs: meta
+    if: needs.meta.outputs.run_android == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -143,6 +305,7 @@ jobs:
 
   macos:
     needs: meta
+    if: needs.meta.outputs.run_macos == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
@@ -195,9 +358,71 @@ jobs:
           CLEANUP: ${{ steps.xcode.outputs.cleanup }}
         run: bash "$CLEANUP"
 
+  windows:
+    needs: meta
+    if: needs.meta.outputs.run_windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Run core crypto & sync unit tests
+        working-directory: windows
+        shell: pwsh
+        run: |
+          dotnet test tests/SnapBeam.Core.Tests/SnapBeam.Core.Tests.csproj -c Release
+      - name: Publish self-contained WinUI 3 app (win-x64)
+        working-directory: windows
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          $stageDir = Join-Path $PWD "stage-x64\SnapBeam"
+          dotnet publish src/SnapBeam.App/SnapBeam.App.csproj `
+            -c Release `
+            -p:Platform=x64 `
+            -r win-x64 `
+            --self-contained true `
+            -p:WindowsAppSDKSelfContained=true `
+            -p:Version=$env:VERSION `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o $stageDir
+          if (-not (Test-Path (Join-Path $stageDir "SnapBeam.exe"))) {
+            throw "Expected SnapBeam.exe not found in $stageDir"
+          }
+      - name: Package Windows release zip
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $zipName = "SnapBeam-$($env:VERSION)-windows-x64.zip"
+          $zipPath = Join-Path (Join-Path $PWD "dist") $zipName
+          Compress-Archive -Path "windows\stage-x64\SnapBeam" -DestinationPath $zipPath -Force
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText("$zipPath.sha256", "$hash  $zipName`n", [System.Text.Encoding]::ASCII)
+          Get-ChildItem dist
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: dist/*
+
   publish:
-    needs: [meta, server, android, macos]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [meta, server, android, macos, windows]
+    if: >-
+      always() &&
+      needs.meta.result == 'success' &&
+      needs.meta.outputs.publish_release == 'true' &&
+      needs.server.result != 'failure' && needs.server.result != 'cancelled' &&
+      needs.android.result != 'failure' && needs.android.result != 'cancelled' &&
+      needs.macos.result != 'failure' && needs.macos.result != 'cancelled' &&
+      needs.windows.result != 'failure' && needs.windows.result != 'cancelled'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -208,14 +433,17 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Verify staged release files
-        run: ls -la dist
+        run: |
+          set -euo pipefail
+          ls -la dist
+          test -n "$(ls -A dist)"
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.meta.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: SnapBeam ${{ needs.meta.outputs.tag }}
+          name: ${{ needs.meta.outputs.release_name }}
           generate_release_notes: true
-          make_latest: true
+          make_latest: ${{ needs.meta.outputs.make_latest }}
           fail_on_unmatched_files: true
           files: dist/*

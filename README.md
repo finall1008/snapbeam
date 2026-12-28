@@ -22,9 +22,10 @@
 snapbeam/
 ├── docs/
 │   ├── protocol.md               # 零知识 E2EE 密码学协议与 HTTP/WS 接口规范
-│   └── crypto_test_vectors.json  # Go / Swift / Kotlin 三端黄金加密测试向量
+│   └── crypto_test_vectors.json  # Go / Swift / Kotlin / C# 四端黄金加密测试向量
 ├── server/                       # Go 服务端（SQLite WAL + WebSocket）与 Dockerfile
 ├── macos/                        # 原生 Swift 菜单栏客户端（SnapBeamCore + SnapBeamApp）
+├── windows/                      # 原生 WinUI 3 桌面与系统托盘客户端（SnapBeam.Core + SnapBeam.App）
 ├── android/                      # Kotlin + Compose + MIUIX Android 客户端
 └── docker-compose.yml            # 一键 Docker 自建部署配置
 ```
@@ -78,7 +79,34 @@ open build/SnapBeam.app
 
 ---
 
-### 3. Android 客户端（`android/`）
+### 3. Windows 原生 WinUI 3 客户端（`windows/`）
+
+基于 **Windows App SDK 1.8 / WinUI 3（.NET 10）** 打造，提供原生 Windows 11 Mica 材质与 Fluent 2 界面、系统托盘常驻、Win32 原生剪贴板事件监听（零轮询，支持密码管理器与 Windows 剪贴板隐私标记过滤）、图片 PNG + DIB 双向剪贴板同步以及完整命令行冒烟自检能力。
+
+```powershell
+cd windows
+# 运行跨端黄金密码学向量与端到端核心测试
+dotnet test tests\SnapBeam.Core.Tests\SnapBeam.Core.Tests.csproj
+
+# 编译 WinUI 3 桌面应用（x64）
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Release -Platform x64
+
+# 如需构建免安装独立便携目录（含 Windows App Runtime）
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Configuration Release -Platform x64 -PublishPortable
+```
+
+- **界面与托盘特性**：
+  - **同步流**：一键推送当前剪贴板、快捷文本发送（支持 `Ctrl+Enter` 与阅后即焚）、拖放文件/图片加密直传、类型筛选与搜索、图片缩略图与大图预览、一键复制本地收件箱路径或在资源管理器中定位。
+  - **设备与安全**：支持创建新加密空间（Bootstrap）、8 位配对码加入、6 位 SAS 安全核验码弹窗确认审批、一键吊销设备并无感轮换 `EpochKey`。
+  - **设置与系统集成**：支持中继连通性测试（`/healthz`）、自动同步与图片剪贴板回写开关、开机托盘静默自启、关闭最小化到托盘；本地私钥保存于 `%USERPROFILE%\.snapbeam\identity.json`（限制为仅当前 Windows 用户 NTFS ACL 可访问），接收图片/文件保存至 `%USERPROFILE%\.snapbeam\inbox\`。
+- **无 UI 联调/冒烟自检**：
+  ```powershell
+  .\src\SnapBeam.App\bin\x64\Release\net10.0-windows10.0.26100.0\SnapBeam.exe --smoke-test http://127.0.0.1:8787
+  ```
+
+---
+
+### 4. Android 客户端（`android/`）
 
 #### 编译与安装
 ```bash

@@ -276,7 +276,7 @@ type ItemMeta struct {
 // ValidPlatform reports whether platform is one of the supported device platforms.
 func ValidPlatform(platform string) bool {
 	switch platform {
-	case "macos", "android", "linux", "cli":
+	case "macos", "android", "linux", "windows", "cli":
 		return true
 	default:
 		return false

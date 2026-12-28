@@ -1,6 +1,6 @@
 # SnapBeam 零知识端到端加密协议规范（v1）
 
-本文档为 SnapBeam 服务端（Go）、macOS 客户端（Swift）与 Android 客户端（Kotlin）的唯一权威协议与密码学契约。所有三端实现必须逐字节遵循本文档，并通过 `docs/crypto_test_vectors.json` 中的全部测试向量校验。
+本文档为 SnapBeam 服务端（Go）、macOS 客户端（Swift）、Windows 客户端（WinUI 3 / C#）与 Android 客户端（Kotlin）的唯一权威协议与密码学契约。所有端实现必须逐字节遵循本文档，并通过 `docs/crypto_test_vectors.json` 中的全部测试向量校验。
 
 ---
 
@@ -73,7 +73,7 @@ Android 标准 JCA `Ed25519` / `X25519` 接口以 X.509 (`SubjectPublicKeyInfo`)
   {issuer_device_id}
   {issued_at}
   ```
-- `platform` 取值：`macos` | `android` | `linux` | `cli`。
+- `platform` 取值：`macos` | `android` | `linux` | `windows` | `cli`。
 - 设备注册自证签名（`POST /v1/devices/register` 时新设备提交）：
   ```text
   snapbeam-register-v1

@@ -27,6 +27,14 @@ android/local.properties
 *.ap_
 *.dex
 
+# Windows WinUI 3 / .NET
+windows/**/bin/
+windows/**/obj/
+windows/.vs/
+windows/artifacts/
+*.user
+*.suo
+
 # Release & signing
 signing/
 *.jks

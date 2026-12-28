@@ -1,0 +1,333 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="SnapBeam.App.Views.SyncStreamPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:CommunityToolkit.WinUI.Controls"
+    xmlns:vm="using:SnapBeam.App.ViewModels"
+    AllowDrop="True"
+    DragOver="OnPageDragOver"
+    Drop="OnPageDrop">
+
+    <Grid Padding="24,16,24,20" RowSpacing="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Page Header & Quick Actions -->
+        <Grid Grid.Row="0" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button Style="{StaticResource AccentButtonStyle}"
+                        IsEnabled="{x:Bind ViewModel.IsVaultActive, Mode=OneWay}"
+                        Command="{x:Bind ViewModel.PushClipboardCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE724;" FontSize="14" />
+                        <TextBlock Text="推送当前剪贴板" />
+                    </StackPanel>
+                </Button>
+
+                <Button IsEnabled="{x:Bind ViewModel.IsVaultActive, Mode=OneWay}"
+                        Click="OnPickFilesClick">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE723;" FontSize="14" />
+                        <TextBlock Text="发送文件…" />
+                    </StackPanel>
+                </Button>
+
+                <Button IsEnabled="{x:Bind ViewModel.IsVaultActive, Mode=OneWay}"
+                        Command="{x:Bind ViewModel.SyncNowCommand}"
+                        ToolTipService.ToolTip="立即从服务端拉取最新同步事件">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE895;" FontSize="14" />
+                        <TextBlock Text="立即同步" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+
+            <ToggleSwitch Grid.Column="1"
+                          VerticalAlignment="Center"
+                          MinWidth="0"
+                          OnContent="自动同步开"
+                          OffContent="自动同步关"
+                          IsOn="{x:Bind ViewModel.AutoSyncClipboard, Mode=TwoWay}" />
+        </Grid>
+
+        <!-- Quick Compose & Drop Hint Card -->
+        <Border Grid.Row="1" Style="{StaticResource FluentCardStyle}" Padding="12">
+            <Grid ColumnSpacing="8" RowSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBox x:Name="ComposeTextBox"
+                         Grid.Column="0"
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         MaxHeight="96"
+                         IsEnabled="{x:Bind ViewModel.IsVaultActive, Mode=OneWay}"
+                         PlaceholderText="输入要加密同步的文本（Ctrl+Enter 发送），或直接将图片/文件拖放到本窗口…"
+                         Text="{x:Bind ViewModel.ComposeText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         KeyDown="OnComposeKeyDown" />
+
+                <ToggleButton Grid.Column="1"
+                              VerticalAlignment="Bottom"
+                              IsEnabled="{x:Bind ViewModel.IsVaultActive, Mode=OneWay}"
+                              IsChecked="{x:Bind ViewModel.ComposeBurnAfterRead, Mode=TwoWay}"
+                              ToolTipService.ToolTip="阅后即焚：接收设备解密后自动从服务端销毁">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <FontIcon Glyph="&#xE7BA;" FontSize="13" />
+                        <TextBlock Text="阅后即焚" />
+                    </StackPanel>
+                </ToggleButton>
+
+                <Button Grid.Column="2"
+                        VerticalAlignment="Bottom"
+                        Style="{StaticResource AccentButtonStyle}"
+                        IsEnabled="{x:Bind ViewModel.IsVaultActive, Mode=OneWay}"
+                        Command="{x:Bind ViewModel.SendComposedTextCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <ProgressRing Width="14"
+                                      Height="14"
+                                      IsActive="{x:Bind ViewModel.IsSending, Mode=OneWay}"
+                                      Visibility="{x:Bind ViewModel.IsSending, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+                        <TextBlock Text="发送" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </Border>
+
+        <!-- Filter & Search Bar -->
+        <Grid Grid.Row="2" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <controls:Segmented Grid.Column="0"
+                                SelectedIndex="{x:Bind ViewModel.SelectedFilterIndex, Mode=TwoWay}">
+                <controls:SegmentedItem Content="全部" />
+                <controls:SegmentedItem Content="文本" />
+                <controls:SegmentedItem Content="图片" />
+                <controls:SegmentedItem Content="文件" />
+            </controls:Segmented>
+
+            <AutoSuggestBox Grid.Column="1"
+                            QueryIcon="Find"
+                            PlaceholderText="搜索历史文本、文件名或发送设备…"
+                            Text="{x:Bind ViewModel.SearchQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+        </Grid>
+
+        <!-- Transient Feedback InfoBar -->
+        <InfoBar Grid.Row="3"
+                 IsOpen="{x:Bind ViewModel.HasFeedback, Mode=OneWay}"
+                 Severity="{x:Bind GetSeverity(ViewModel.IsFeedbackError), Mode=OneWay}"
+                 Message="{x:Bind ViewModel.FeedbackMessage, Mode=OneWay}"
+                 CloseButtonClick="OnFeedbackClosed" />
+
+        <!-- Sync History Feed -->
+        <Grid Grid.Row="4">
+            <!-- Empty State -->
+            <StackPanel HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Spacing="8"
+                        MaxWidth="420"
+                        Visibility="{x:Bind ViewModel.IsEmpty, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                <FontIcon Glyph="&#xE895;"
+                          FontSize="40"
+                          Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                          HorizontalAlignment="Center" />
+                <TextBlock Style="{StaticResource SubtitleTextBlockStyle}"
+                           HorizontalAlignment="Center"
+                           Text="{x:Bind ViewModel.EmptyTitle, Mode=OneWay}" />
+                <TextBlock Style="{StaticResource BodyTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           TextWrapping="Wrap"
+                           TextAlignment="Center"
+                           Text="{x:Bind ViewModel.EmptySubtitle, Mode=OneWay}" />
+            </StackPanel>
+
+            <!-- Virtualized Card Feed -->
+            <ScrollViewer Visibility="{x:Bind ViewModel.IsEmpty, Mode=OneWay, Converter={StaticResource InverseBoolToVis}}"
+                          VerticalScrollBarVisibility="Auto">
+                <ItemsRepeater ItemsSource="{x:Bind ViewModel.FilteredItems}">
+                    <ItemsRepeater.Layout>
+                        <StackLayout Orientation="Vertical" Spacing="10" />
+                    </ItemsRepeater.Layout>
+                    <ItemsRepeater.ItemTemplate>
+                        <DataTemplate x:DataType="vm:SyncItemCardModel">
+                            <Border Style="{StaticResource FluentCardStyle}" Padding="14">
+                                <StackPanel Spacing="10">
+                                    <!-- Card Header -->
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <Border Grid.Column="0"
+                                                Width="28"
+                                                Height="28"
+                                                CornerRadius="6"
+                                                Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                            <FontIcon Glyph="{x:Bind KindGlyph}"
+                                                      FontSize="14"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center" />
+                                        </Border>
+
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                       Text="{x:Bind SenderDisplay}" />
+
+                                            <Border Padding="6,2"
+                                                    CornerRadius="4"
+                                                    Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
+                                                    Visibility="{x:Bind BurnAfterRead, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock FontSize="11"
+                                                           Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                                           Text="阅后即焚" />
+                                            </Border>
+
+                                            <Border Padding="6,2"
+                                                    CornerRadius="4"
+                                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                                                <TextBlock FontSize="11"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                           Text="{x:Bind EpochBadge}" />
+                                            </Border>
+                                        </StackPanel>
+
+                                        <TextBlock Grid.Column="2"
+                                                   VerticalAlignment="Center"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                   Text="{x:Bind TimeDisplay}" />
+                                    </Grid>
+
+                                    <!-- Text Payload -->
+                                    <TextBlock Visibility="{x:Bind IsText, Converter={StaticResource BoolToVis}}"
+                                               IsTextSelectionEnabled="True"
+                                               TextWrapping="Wrap"
+                                               MaxLines="4"
+                                               TextTrimming="CharacterEllipsis"
+                                               Text="{x:Bind PreviewText}" />
+
+                                    <!-- Image Payload -->
+                                    <StackPanel Visibility="{x:Bind IsImage, Converter={StaticResource BoolToVis}}"
+                                                Orientation="Horizontal"
+                                                Spacing="12">
+                                        <Border CornerRadius="6"
+                                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="1"
+                                                Background="{ThemeResource SubtleFillColorTertiaryBrush}"
+                                                MaxWidth="220"
+                                                MaxHeight="120">
+                                            <Image Source="{x:Bind ThumbnailImage, Mode=OneWay}"
+                                                   Stretch="Uniform" />
+                                        </Border>
+                                        <StackPanel VerticalAlignment="Center" Spacing="4">
+                                            <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                       Text="{x:Bind FilenameDisplay}" />
+                                            <TextBlock Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       Text="{x:Bind SizeDisplay}" />
+                                            <TextBlock Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                       TextWrapping="Wrap"
+                                                       MaxWidth="360"
+                                                       Visibility="{x:Bind HasLocalFile, Converter={StaticResource BoolToVis}}"
+                                                       Text="{x:Bind LocalFilePath}" />
+                                        </StackPanel>
+                                    </StackPanel>
+
+                                    <!-- File Payload -->
+                                    <StackPanel Visibility="{x:Bind IsFile, Converter={StaticResource BoolToVis}}"
+                                                Spacing="4">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                       Text="{x:Bind FilenameDisplay}" />
+                                            <TextBlock VerticalAlignment="Center"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                       Text="{x:Bind SizeDisplay}" />
+                                        </StackPanel>
+                                        <TextBlock Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Visibility="{x:Bind HasLocalFile, Converter={StaticResource BoolToVis}}"
+                                                   Text="{x:Bind LocalFilePath}" />
+                                    </StackPanel>
+
+                                    <!-- Action Bar -->
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
+                                            <Button Padding="10,4"
+                                                    Tag="{x:Bind}"
+                                                    Click="OnCopyContentClick">
+                                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                                    <FontIcon Glyph="&#xE8C8;" FontSize="12" />
+                                                    <TextBlock FontSize="12" Text="复制内容" />
+                                                </StackPanel>
+                                            </Button>
+
+                                            <Button Padding="10,4"
+                                                    Tag="{x:Bind}"
+                                                    Click="OnViewDetailClick">
+                                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                                    <FontIcon Glyph="&#xE8A0;" FontSize="12" />
+                                                    <TextBlock FontSize="12" Text="查看详情" />
+                                                </StackPanel>
+                                            </Button>
+
+                                            <Button Padding="10,4"
+                                                    Tag="{x:Bind}"
+                                                    Visibility="{x:Bind HasLocalFile, Converter={StaticResource BoolToVis}}"
+                                                    Click="OnCopyPathClick">
+                                                <TextBlock FontSize="12" Text="复制路径" />
+                                            </Button>
+
+                                            <Button Padding="10,4"
+                                                    Tag="{x:Bind}"
+                                                    Visibility="{x:Bind HasLocalFile, Converter={StaticResource BoolToVis}}"
+                                                    Click="OnRevealInExplorerClick">
+                                                <TextBlock FontSize="12" Text="打开目录" />
+                                            </Button>
+                                        </StackPanel>
+
+                                        <Button Grid.Column="1"
+                                                Padding="10,4"
+                                                Tag="{x:Bind}"
+                                                Click="OnDeleteItemClick"
+                                                ToolTipService.ToolTip="同时从本机历史和服务端删除">
+                                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                                <FontIcon Glyph="&#xE74D;" FontSize="12" />
+                                                <TextBlock FontSize="12" Text="删除" />
+                                            </StackPanel>
+                                        </Button>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</Page>

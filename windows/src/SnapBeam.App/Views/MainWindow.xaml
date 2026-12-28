@@ -1,0 +1,177 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="SnapBeam.App.Views.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:tb="using:H.NotifyIcon"
+    Title="SnapBeam">
+
+    <Window.SystemBackdrop>
+        <MicaBackdrop Kind="Base" />
+    </Window.SystemBackdrop>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="48" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Custom Mica TitleBar -->
+        <Grid x:Name="AppTitleBar"
+              Grid.Row="0"
+              Padding="16,0,148,0"
+              Background="Transparent">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Image x:Name="TitleBarIcon"
+                   Grid.Column="0"
+                   Width="20"
+                   Height="20"
+                   VerticalAlignment="Center" />
+
+            <TextBlock Grid.Column="1"
+                       Margin="10,0,0,0"
+                       VerticalAlignment="Center"
+                       Style="{StaticResource BodyStrongTextBlockStyle}"
+                       Text="SnapBeam" />
+
+            <Border Grid.Column="2"
+                    Margin="8,0,0,0"
+                    Padding="6,2"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                    CornerRadius="4">
+                <TextBlock FontSize="11"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           Text="E2EE" />
+            </Border>
+
+            <!-- Live Connection & Epoch Pill -->
+            <Border Grid.Column="4"
+                    Padding="10,4"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                    <Ellipse Width="8"
+                             Height="8"
+                             VerticalAlignment="Center"
+                             Fill="{x:Bind ViewModel.StatusDotBrush, Mode=OneWay}" />
+                    <TextBlock VerticalAlignment="Center"
+                               FontSize="12"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               Text="{x:Bind ViewModel.StatusText, Mode=OneWay}" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Global Error InfoBar -->
+        <InfoBar Grid.Row="1"
+                 Margin="16,0,16,8"
+                 IsOpen="{x:Bind ViewModel.HasGlobalError, Mode=OneWay}"
+                 Severity="Error"
+                 Title="同步提示"
+                 Message="{x:Bind ViewModel.GlobalError, Mode=OneWay}"
+                 CloseButtonClick="OnGlobalErrorClosed" />
+
+        <!-- Primary NavigationView -->
+        <NavigationView x:Name="NavView"
+                        Grid.Row="2"
+                        IsBackButtonVisible="Collapsed"
+                        IsSettingsVisible="False"
+                        OpenPaneLength="210"
+                        CompactModeThresholdWidth="680"
+                        ExpandedModeThresholdWidth="900"
+                        PaneDisplayMode="Auto"
+                        SelectionChanged="OnNavSelectionChanged">
+            <NavigationView.MenuItems>
+                <NavigationViewItem x:Name="NavSyncStream"
+                                    Content="同步流"
+                                    Tag="sync">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE895;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavDevices"
+                                    Content="设备与安全"
+                                    Tag="devices">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8D7;" />
+                    </NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge>
+                        <InfoBadge Value="{x:Bind ViewModel.PendingApprovalCount, Mode=OneWay}"
+                                   Visibility="{x:Bind BoolToVisibility(ViewModel.HasPendingApprovals), Mode=OneWay}" />
+                    </NavigationViewItem.InfoBadge>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+
+            <NavigationView.FooterMenuItems>
+                <NavigationViewItem x:Name="NavSettings"
+                                    Content="设置"
+                                    Tag="settings">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE713;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.FooterMenuItems>
+
+            <Frame x:Name="ContentFrame" />
+        </NavigationView>
+
+        <!-- Windows System Tray Icon -->
+        <tb:TaskbarIcon x:Name="TrayIcon"
+                        Width="0"
+                        Height="0"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top"
+                        IsHitTestVisible="False"
+                        ToolTipText="{x:Bind ViewModel.TrayToolTip, Mode=OneWay}"
+                        NoLeftClickDelay="True"
+                        ContextMenuMode="SecondWindow"
+                        LeftClickCommand="{x:Bind ShowWindowCommand}"
+                        DoubleClickCommand="{x:Bind ShowWindowCommand}">
+            <tb:TaskbarIcon.ContextFlyout>
+                <MenuFlyout>
+                    <MenuFlyoutItem Text="打开 SnapBeam" Click="OnTrayOpenClick">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE8A7;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="推送当前剪贴板"
+                                    IsEnabled="{x:Bind ViewModel.IsVaultActive, Mode=OneWay}"
+                                    Command="{x:Bind ViewModel.PushCurrentClipboardCommand}">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE724;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <ToggleMenuFlyoutItem Text="自动同步剪贴板"
+                                          IsChecked="{x:Bind ViewModel.AutoSyncClipboard, Mode=OneWay}"
+                                          Command="{x:Bind ViewModel.ToggleAutoSyncCommand}" />
+                    <MenuFlyoutItem Text="立即同步"
+                                    IsEnabled="{x:Bind ViewModel.IsVaultActive, Mode=OneWay}"
+                                    Command="{x:Bind ViewModel.SyncNowCommand}">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE895;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="退出 SnapBeam" Click="OnTrayExitClick">
+                        <MenuFlyoutItem.Icon>
+                            <FontIcon Glyph="&#xE7E8;" />
+                        </MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                </MenuFlyout>
+            </tb:TaskbarIcon.ContextFlyout>
+        </tb:TaskbarIcon>
+    </Grid>
+</Window>
